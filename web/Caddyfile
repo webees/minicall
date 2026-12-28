@@ -1,0 +1,19 @@
+{
+	admin off
+	default_sni {$DEFAULT_SNI:localhost}
+	skip_install_trust
+}
+
+{$SITE_ADDRESS:https://localhost:9443} {
+	tls {$CADDY_TLS:internal} {
+		protocols tls1.3
+	}
+	@ws path /ws
+	handle @ws {
+		reverse_proxy api:8080 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+	import common.caddy
+}

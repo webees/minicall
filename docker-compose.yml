@@ -1,0 +1,112 @@
+name: minicall
+
+x-service: &service
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+  pull_policy: ${MINICALL_PULL_POLICY:-missing}
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  api:
+    <<: *service
+    image: ${MINICALL_API_IMAGE:-${MINICALL_BACKEND_IMAGE:-}}
+    build: ./api
+    user: "65532:65532"
+    environment:
+      TURN_SECRET_FILE: /run/secrets/turn_secret
+      DIAGNOSTIC_AUTH_FILE: /run/secrets/diagnostic_auth
+      TURN_HOST: ${TURN_HOST:-localhost}
+      TURN_TLS: ${TURN_TLS:-0}
+      TRUSTED_PROXY_IP: "172.31.0.3"
+    secrets:
+      - turn_secret
+      - diagnostic_auth
+    expose: ["8080"]
+    networks:
+      app:
+        ipv4_address: 172.31.0.2
+
+  web:
+    <<: *service
+    image: ${MINICALL_WEB_IMAGE:-${MINICALL_FRONTEND_IMAGE:-}}
+    build:
+      context: ./web
+      args:
+        VITE_ENABLE_TEST_HOOKS: ${VITE_ENABLE_TEST_HOOKS:-0}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-https://localhost:9443}
+      CADDY_TLS: ${CADDY_TLS:-internal}
+      DEFAULT_SNI: ${DEFAULT_SNI:-localhost}
+      HSTS_MAX_AGE: ${HSTS_MAX_AGE:-0}
+    ports:
+      - "${HTTP_PORT:-9080}:80"
+      - "${HTTPS_PORT:-9443}:${HTTPS_PORT:-9443}"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev
+    depends_on:
+      - api
+    networks:
+      app:
+        ipv4_address: 172.31.0.3
+
+  coturn:
+    <<: *service
+    image: ${MINICALL_COTURN_IMAGE:-coturn/coturn:4.6.3@sha256:71c3c990283385567f11794ee692e3a47b66fd9b0bb39e42afbe776e331dd888}
+    user: "65532:65532"
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "49160-49223:49160-49223/udp"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        {
+          cat /etc/coturn/turnserver.conf
+          printf '\nstatic-auth-secret=%s\n' "$$(cat /run/secrets/turn_secret)"
+        } > /tmp/turnserver.conf
+        exec /usr/bin/turnserver -c /tmp/turnserver.conf --external-ip='${TURN_EXTERNAL_IP:-127.0.0.1}/172.30.0.3'
+    volumes:
+      - ./deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    secrets:
+      - turn_secret
+    cap_add:
+      - NET_BIND_SERVICE
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev
+    networks:
+      turn:
+        ipv4_address: 172.30.0.3
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: 172.31.0.0/29
+  turn:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/29
+
+volumes:
+  caddy_data:
+    name: ${CADDY_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_caddy_data
+    external: ${CADDY_VOLUMES_EXTERNAL:-false}
+  caddy_config:
+    name: ${CADDY_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_caddy_config
+    external: ${CADDY_VOLUMES_EXTERNAL:-false}
+
+secrets:
+  diagnostic_auth:
+    file: ./.secrets/diagnostic_auth
+  turn_secret:
+    file: ./.secrets/turn_secret

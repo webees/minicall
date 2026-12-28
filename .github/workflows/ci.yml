@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check source package and configuration
+        run: |
+          python3 tools/source.py --zip
+          python3 tests/unit/setup_test.py
+          docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.proxy.yml config --quiet
+      - name: Check signaling service
+        working-directory: api
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Build web and test client protocol
+        run: |
+          npm --prefix web ci
+          npm --prefix tests ci
+          npm --prefix tests run test:unit
+          npm --prefix web run build
+          if grep -rFq __mimiimDebug web/dist; then exit 1; fi
+      - name: Check language and mobile layout
+        working-directory: tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:ui

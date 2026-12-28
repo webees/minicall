@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="application-name" content="电话" />
+    <meta name="apple-mobile-web-app-title" content="电话" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/phone.svg" />
+    <link rel="manifest" />
+    <title>☎️</title>
+    <style>
+      .boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 18px;
+        color: #08844a;
+        background: white;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      .progress {
+        width: 112px;
+        height: 3px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: #e3f3eb;
+      }
+      .progress::after {
+        content: "";
+        display: block;
+        height: 100%;
+        background: currentColor;
+        border-radius: inherit;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .progress::after { width: 40%; animation: loading 950ms ease-in-out infinite alternate; }
+        @keyframes loading { to { transform: translateX(150%); } }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot" role="status" aria-label="正在加载">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.32.56 3.57.56a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.19 2.45.56 3.57a1 1 0 0 1-.25 1.02z"/>
+        </svg>
+        <span class="progress" aria-hidden="true"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

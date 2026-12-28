@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!app.html
+!vite.config.js
+!src/
+!public/
+!Caddyfile
+!Caddyfile.proxy
+!common.caddy
