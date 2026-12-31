@@ -7,7 +7,27 @@ permissions:
   contents: read
 
 jobs:
+  webkit:
+    runs-on: macos-15
+    timeout-minutes: 12
+    outputs:
+      evidence: ${{ steps.call.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check an encrypted WebKit call on macOS
+        id: call
+        run: |
+          openssl_root="$(brew --prefix openssl@3)"
+          LIBRARY_PATH="$openssl_root/lib" python3 -B tools/verify.py --webkit-ci
+
   verify:
+    needs: webkit
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -21,11 +41,13 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - name: Install browsers for local preview and WebKit
+      - name: Install Chromium for local preview
         run: |
           npm --prefix tests ci --no-audit --no-fund
-          (cd tests && npx playwright install --with-deps chromium webkit)
+          (cd tests && npx playwright install --with-deps chromium)
       - name: Verify the packaged candidate
+        env:
+          MINICALL_WEBKIT_JOB: ${{ needs.webkit.outputs.evidence }}
         run: python3 -B tools/verify.py
       - name: Summarize measurements
         if: always() && hashFiles('dist/quality.json') != ''

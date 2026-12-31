@@ -1,5 +1,6 @@
 """Verify a fresh Minicall source package. No previous test outputs are inputs."""
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -21,7 +22,7 @@ PYTHON = [sys.executable, "-B"]
 GATES = {
     "source": {"files": len(source.public_files()), "identicalPackages": 2, "unchanged": 1},
     "api": {"fmt": 1, "clippy": 1, "rust": 32},
-    "client": {"node": 10, "python": 14},
+    "client": {"node": 10, "python": 15},
     "configuration": {"compose": 3, "health": 1, "https": 1},
     "distribution": {"webScripts": 1, "imageScripts": 1, "licenses": 4},
     "interface": {"preview": 9, "phone": 18},
@@ -154,7 +155,60 @@ def preview(root, measures):
     _, measures["repeatedSessions"] = browser("session", npm + ["test:session", "--", "--repeat-each=3"], root / "tests")
 
 
-def integration(root, project, measures):
+def ci_candidate(files):
+    revision = run(["git", "rev-parse", "HEAD"], ROOT).strip()
+    require(revision == os.environ["GITHUB_SHA"], "Checkout differs from the CI revision")
+    source_hash = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        source_hash.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return dict(revision=revision, run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                source=source_hash.hexdigest())
+
+
+def check_webkit_job(evidence, expected):
+    require(evidence.get("candidate") == expected, "WebKit tested a different run or source tree")
+    frames = check_webkit(evidence["media"])
+    quality.check_cleanup(evidence["start"], baseline=True)
+    rooms = quality.check_cleanup(evidence["end"])
+    require(rooms == 1, "Expected one WebKit call")
+    return frames, rooms
+
+
+def webkit_job():
+    require(sys.platform == "darwin", "Use macOS WebKit for encrypted calls")
+    with TemporaryDirectory(prefix="webkit-", dir=DIST) as directory:
+        root = Path(directory) / "minicall"
+        files, _ = package(root, {})
+        candidate = ci_candidate(files)
+        env = dict(clean_env(os.environ), VITE_ENABLE_TEST_HOOKS="1", MINICALL_WEBKIT_PREVIEW="1",
+                   BIND="127.0.0.1:8080", NODE_OPTIONS="--dns-result-order=ipv4first")
+        run(["cargo", "build", "--locked"], root / "api")
+        for folder in ("web", "tests"):
+            run(["npm", "ci", "--no-audit", "--no-fund"], root / folder)
+        run(["npm", "run", "build"], root / "web", env=env)
+        run(["npx", "--no-install", "playwright", "install", "webkit"], root / "tests")
+        secret = root.parent / "turn_secret"
+        secret.write_text(secrets.token_hex(32), encoding="ascii")
+        api = [root / "api/target/debug/minicall-api"]
+        preview = [root / "web/node_modules/.bin/vite", "preview", "--host", "127.0.0.1", "--port", "4173", "--strictPort"]
+        curl = ["curl", "-fsS", "--noproxy", "*", "--max-time", "5", "--retry", "4", "--retry-connrefused"]
+        metrics = curl + ["http://127.0.0.1:8080/metrics"]
+        with ExitStack() as stack:
+            for command, folder, config in ((api, root, dict(env, TURN_SECRET_FILE=str(secret))),
+                                            (preview, root / "web", env)):
+                process = stack.enter_context(subprocess.Popen(command, cwd=folder, env=config, stdout=subprocess.DEVNULL))
+                stack.callback(process.terminate)
+            start = run(metrics, root)
+            run(curl + ["http://127.0.0.1:4173/"], root)
+            media = json.loads(subprocess.check_output(["node", "e2e/webkit.mjs"], cwd=root / "tests", env=env))
+            evidence = dict(candidate=candidate, media=media, start=start, end=run(metrics, root))
+        check_tree(root, files)
+        check_webkit_job(evidence, candidate)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        print("evidence=" + json.dumps(evidence, separators=(",", ":")), file=output)
+
+
+def integration(root, project, measures, files):
     print(f"Starting isolated services for {project}", flush=True)
     compose = ["docker", "compose", "-p", project, "-f", "docker-compose.yml"]
     for overlay in ([], ["-f", "docker-compose.proxy.yml"], ["-f", "tests/compose.smoke.yml", "--profile", "test"]):
@@ -199,9 +253,15 @@ def integration(root, project, measures):
             measures[name] = cases[name + ".spec.js"]
         measures["chromiumRooms"] = quality.check_cleanup(fetch("metrics"))
         print("Checking WebKit media and hangup", flush=True)
-        webkit = run(["node", "e2e/webkit.mjs"], root / "tests", env=env)
-        measures["webkitMinFrames"] = check_webkit(json.loads(webkit))
-        measures["roomsReleased"] = quality.check_cleanup(fetch("metrics"))
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            evidence = json.loads(os.environ["MINICALL_WEBKIT_JOB"])
+            frames, rooms = check_webkit_job(evidence, ci_candidate(files))
+            measures["webkitMinFrames"] = frames
+            measures["roomsReleased"] = measures["chromiumRooms"] + rooms
+        else:
+            webkit = subprocess.check_output(["node", "e2e/webkit.mjs"], cwd=root / "tests", env=env)
+            measures["webkitMinFrames"] = check_webkit(json.loads(webkit))
+            measures["roomsReleased"] = quality.check_cleanup(fetch("metrics"))
     finally:
         service("down", "--volumes", "--rmi", "local")
     measures["teardown"] = 1
@@ -229,7 +289,7 @@ def main():
             units(root, measures)
             release(root, project, measures)
             preview(root, measures)
-            integration(root, project, measures)
+            integration(root, project, measures, files)
             check_tree(root, files)
             run(PYTHON + ["tools/source.py", "--check-tracked"], ROOT)
             check_tree(ROOT, files)
@@ -245,4 +305,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--webkit-ci"]:
+        DIST.mkdir(exist_ok=True)
+        webkit_job()
+    else:
+        require(len(sys.argv) == 1, "Unknown option")
+        main()

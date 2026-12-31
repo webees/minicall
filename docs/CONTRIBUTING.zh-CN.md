@@ -29,6 +29,8 @@ python3 -B tools/verify.py
 
 [验收脚本](../tools/verify.py)生成 `dist/quality.json` 和 `dist/minicall-source.zip`。构建和浏览器测试均在全新解压的临时目录运行。集成测试使用随机命名的 Compose 项目。Chromium、coturn 和网页服务共用隔离网桥，WebKit 在宿主机运行。通过条件和真机复核要求见[质量门槛](QUALITY.zh-CN.md)。
 
+本地完整验收需使用支持媒体帧转换的 macOS WebKit。Linux 版 Playwright WebKit 缺少此接口。CI 在 macOS 上通过回环地址运行独立的 Rust API 和网页预览，验证加密通话。Ubuntu 作业核对提交、工作流运行编号、执行次数和源码文件摘要后，合并 WebKit 实测结果与 Docker、Chromium 检查。请重跑整个工作流，避免混用不同次数的结果。
+
 ## 快速检查
 
 开发时可按改动选择检查项。调整网页前，先用 `npm --prefix web ci` 安装依赖，再运行 `npm --prefix web run dev` 启动 Vite。Vite 提供 `/` 和 `/debug`，将 `/ws` 转发到独立启动的本机 `8080` 端口上的 API。Compose 默认只在内部开放该端口。

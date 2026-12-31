@@ -29,6 +29,8 @@ python3 -B tools/verify.py
 
 The [verifier](../tools/verify.py) writes `dist/quality.json` and `dist/minicall-source.zip`. It builds and runs browser tests from a fresh temporary extraction. Integration tests use a randomly named Compose project. Chromium runs on an isolated bridge with coturn and the web service. WebKit runs on the host. See the [quality gates](QUALITY.md) for acceptance criteria and real-device checks.
 
+A complete local run requires macOS WebKit with encoded media transforms. Playwright WebKit on Linux lacks this API. CI runs the WebKit call against an isolated Rust API and web preview on macOS loopback. The Ubuntu job matches the commit, workflow run, attempt and source file digest before combining WebKit measurements with Docker and Chromium checks. Rerun the entire workflow to keep both jobs on the same attempt.
+
 ## Quick checks
 
 Run only the checks relevant to your change. For web development install dependencies with `npm --prefix web ci`, then start Vite with `npm --prefix web run dev`. Vite serves `/` and `/debug` and forwards `/ws` to a separately started API on local port `8080`. Compose keeps that port internal.

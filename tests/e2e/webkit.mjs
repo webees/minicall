@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { webkit, expect } from "@playwright/test";
 
-const host = `localhost:${process.env.MINICALL_TEST_PORT || 9443}`;
+const base = process.env.MINICALL_WEBKIT_PREVIEW === "1" ? "http://127.0.0.1:4173"
+  : `https://localhost:${process.env.MINICALL_TEST_PORT || 9443}`;
 const browser = await webkit.launch({ executablePath: process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH });
 const tap = (page, name) => page.getByRole("button", { name, exact: true }).tap();
 const foreign = new Set();
@@ -21,9 +22,11 @@ async function create() {
   });
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.protocol.startsWith("http") && url.host !== host) foreign.add(url.host);
+    if (url.protocol.startsWith("http") && url.origin !== base) foreign.add(url.host);
   });
-  await page.goto(`https://${host}/?debug=1`);
+  await page.goto(`${base}/?debug=1`);
+  assert.ok(await page.evaluate(() => isSecureContext && typeof RTCRtpScriptTransform === "function"),
+    "This WebKit lacks encoded media transforms. Run the encrypted call on macOS WebKit.");
   await page.waitForSelector("[data-line=online]");
   return page;
 }

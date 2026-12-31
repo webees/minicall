@@ -8,7 +8,7 @@ Score one candidate built from a fresh extraction. Each gate earns 10 points onl
 | --- | --- |
 | 1. Public source | The allowlist matches the Git working tree. Two ZIP builds are byte-identical. Extracted sources pass the file, link, translation pair and loading-style CSP checks. |
 | 2. API | Rust formatting passes, Clippy reports no warnings on all targets and at least 32 locked tests pass, including room ownership and limits. |
-| 3. Client and setup | At least 10 Node tests and 14 Python tests pass, including Unicode passphrase limits, repeat initialization and rejecting incomplete or duplicate results. |
+| 3. Client and setup | At least 10 Node tests and 15 Python tests pass, including Unicode passphrase limits, repeat initialization and rejecting incomplete or duplicate results. |
 | 4. Configuration | Default, reverse proxy and isolated Compose files resolve using sample values. The isolated API health check passes. The HTTPS homepage matches the deployed test image’s entry file. |
 | 5. Distribution | Build the production web assets and image without test hooks. Verify the loading style against the CSP. Compare the licenses in the web build, release image and both running service images with the repository license, byte for byte. |
 | 6. Phone UI | At least 9 production preview cases and 18 phone cases cover language, mobile layout, contacts and dialing. |

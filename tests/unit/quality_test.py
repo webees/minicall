@@ -17,7 +17,7 @@ class QualityTest(unittest.TestCase):
                      "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"),
             "node": (10, "TAP version 13", "ok {0} - test_{0}",
                      "1..10\n# tests 10\n# suites 0\n# pass 10\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0"),
-            "python": (14, "", "test_{0} (unit.Suite.test_{0}) ... ok", "Ran 14 tests in 0.15s\n\nOK"),
+            "python": (15, "", "test_{0} (unit.Suite.test_{0}) ... ok", "Ran 15 tests in 0.15s\n\nOK"),
         }
         for suite, (count, header, row, summary) in cases.items():
             records = [row.format(index) for index in range(1, count + 1)]

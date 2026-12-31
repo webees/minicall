@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+import io
 import subprocess
 import sys
 import unittest
@@ -12,7 +14,7 @@ class VerificationTest(unittest.TestCase):
     def test_every_measurement_can_block_a_pass(self):
         self.assertEqual(len(verify.GATES), 10)
         complete = dict(files=len(dict(verify.source.sources())), identicalPackages=2, unchanged=1, fmt=1, clippy=1, rust=32,
-                        node=10, python=14, compose=3, health=1, https=1, webScripts=1, imageScripts=1,
+                        node=10, python=15, compose=3, health=1, https=1, webScripts=1, imageScripts=1,
                         licenses=4, preview=9, phone=18, session=12, repeatedSessions=36, call=17,
                         cleanStart=1, chromiumRooms=1, roomsReleased=2, audio=14, inbox=3, chromium=64, webkitMinFrames=3,
                         teardown=1)
@@ -50,6 +52,30 @@ class VerificationTest(unittest.TestCase):
             for value in values:
                 with self.subTest(key=key, value=value), self.assertRaises(SystemExit):
                     verify.check_webkit({**result, key: value})
+
+    def test_webkit_job_must_match_the_candidate_and_close_one_room(self):
+        counters = {name: 0 for name in ("active_rooms", "active_connections", "pending_auth_connections",
+                                         "connections_rejected_total", "rate_limited_total",
+                                         "server_full_rejections_total", "signals_dropped_total",
+                                         "rooms_created_total", "rooms_dissolved_total", "joins_total",
+                                         "signals_relayed_total")}
+
+        def metrics(rooms):
+            values = dict(counters, rooms_created_total=rooms, rooms_dissolved_total=rooms,
+                          joins_total=rooms, signals_relayed_total=rooms * 5)
+            return "\n".join(f"mimiim_{name} {value}" for name, value in values.items())
+
+        expected = dict(revision="commit", run="current", source="files")
+        media = dict(browser="webkit", decryptedFrames=[4, 5], senderEnabled=[True, False, True],
+                     releasedTracks=[1, 1], dialPages=2, outputConnected=True)
+        evidence = dict(candidate=expected, media=media, start=metrics(0), end=metrics(1))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(verify.check_webkit_job(evidence, expected), (4, 1))
+            for invalid in ([dict(evidence, candidate={**expected, key: "different"}) for key in expected] +
+                            [dict(evidence, start=metrics(1)), dict(evidence, media={}),
+                             dict(evidence, end=metrics(0)), dict(evidence, end=metrics(2))]):
+                with self.assertRaises(SystemExit):
+                    verify.check_webkit_job(invalid, expected)
 
     def test_a_failing_command_cannot_pass_by_printing_success(self):
         with self.assertRaises(subprocess.CalledProcessError):

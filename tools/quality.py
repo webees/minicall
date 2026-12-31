@@ -35,7 +35,7 @@ def check_units(suite, output):
         names = [name for _, name in records]
         require(not any(re.search(r"(?:^|\s)#\s*(?:skip|todo)\b", name, re.I) for name in names), "node: skipped or TODO record")
     else:
-        minimum, prefix, record = 14, "Ran ", r"^test\w* \([^)\n]+\)"
+        minimum, prefix, record = 15, "Ran ", r"^test\w* \([^)\n]+\)"
         summary = r"^Ran (\d+) tests in [\d.]+s\s+OK\s*\Z"
         names = re.findall(rf"({record})(?:\n[^\n]+)? \.\.\. ok$", output, re.M)
     passed = len(names)
