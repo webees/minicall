@@ -11,15 +11,6 @@ async function create() {
   const page = await browser.newPage({ locale: "zh-CN", ignoreHTTPSErrors: true, isMobile: true, hasTouch: true,
     permissions: ["microphone"], viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(12000);
-  await page.addInitScript(() => {
-    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.localTracks = [];
-    navigator.mediaDevices.getUserMedia = async options => {
-      const stream = await capture(options);
-      window.localTracks.push(...stream.getAudioTracks());
-      return stream;
-    };
-  });
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.protocol.startsWith("http") && url.origin !== base) foreign.add(url.host);
@@ -28,6 +19,14 @@ async function create() {
   assert.ok(await page.evaluate(() => isSecureContext && typeof RTCRtpScriptTransform === "function"),
     "This WebKit lacks encoded media transforms. Run the encrypted call on macOS WebKit.");
   await page.waitForSelector("[data-line=online]");
+  await page.evaluate(() => {
+    const add = RTCPeerConnection.prototype.addTrack;
+    RTCPeerConnection.prototype.addTrack = function (...args) {
+      const sender = add.apply(this, args);
+      window.callPeer = this;
+      return sender;
+    };
+  });
   return page;
 }
 try {
@@ -50,7 +49,11 @@ try {
   for (const page of [caller, guest]) {
     await page.waitForFunction(() => window.__mimiimDebug?.getState().decryptedFrames > 2);
     decryptedFrames.push(await page.evaluate(() => window.__mimiimDebug.getState().decryptedFrames));
-    assert.deepEqual(await page.evaluate(() => window.localTracks.map(track => track.readyState)), ["live"]);
+    const sending = await page.evaluate(() => {
+      window.localTracks = window.callPeer.getSenders().map(sender => sender.track);
+      return window.localTracks.map(track => [track.kind, track.readyState, track.enabled]);
+    });
+    assert.deepEqual(sending, [["audio", "live", true]]);
     await expect(page.locator(".toast")).toHaveText("端到端加密已建立");
     await expect(page.locator("audio")).toHaveJSProperty("paused", false);
     assert.equal(await page.evaluate(() => document.body.scrollWidth === innerWidth && document.body.scrollHeight <= innerHeight), true);
@@ -79,7 +82,11 @@ try {
   await expect(caller.locator("audio")).toHaveJSProperty("muted", true);
   const outputConnected = await caller.evaluate(() => window.outputConnected);
   assert.equal(outputConnected, true);
-  const enabled = () => caller.evaluate(() => window.localTracks[0].enabled);
+  const enabled = () => caller.evaluate(() => {
+    const [sender] = window.callPeer.getSenders();
+    if (sender.track !== window.localTracks[0] || sender.track.readyState !== "live") throw new Error("Sender changed");
+    return sender.track.enabled;
+  });
   const senderEnabled = [await enabled()];
   await tap(caller, "静音");
   await guest.waitForSelector(".mute-mark");
@@ -96,6 +103,7 @@ try {
     dialPages += await page.locator(".dial:visible").count();
     const states = await page.evaluate(() => window.localTracks.map(track => track.readyState));
     assert.deepEqual(states, ["ended"]);
+    assert.equal(await page.evaluate(() => window.callPeer.signalingState), "closed");
     releasedTracks.push(states.length);
   }
   assert.equal(dialPages, 2);
