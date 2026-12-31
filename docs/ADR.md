@@ -49,3 +49,11 @@ Immediately after addTrack, attach both transforms to the same transceiver. A re
 ## ADR-012 Recover output automatically
 
 Try Web Audio when native playback stalls despite incoming packets. Mute the original element but preserve decoding. Ignore silent volume, background pages and peer mute as switch triggers. Ask for a tap only when recovery needs user interaction.
+
+## ADR-013 Isolate asynchronous work per call
+
+Give each call its own signaling queue. Cancellation, guest departure and hangup can interrupt a pending microphone or identity request. The next call can ring immediately. Dialing has a 35-second fallback. Answering starts a separate negotiation deadline. A host waiting for an anonymous guest has no room timer.
+
+## ADR-014 Preserve existing calls at a shared address
+
+Allow one hosted room per address. A new invitation may replace a waiting anonymous room with no guest. While a call rings, negotiates or carries audio, reject new rooms without charging creation quota. Other devices behind the same address must wait for that call to end.

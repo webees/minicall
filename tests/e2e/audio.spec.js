@@ -81,7 +81,7 @@ test("diagnostic runs in one tap, releases input and copies only allowed data", 
   expect(Object.values(parsed.test.speech.bandPct).reduce((sum, item) => sum + item, 0)).toBeCloseTo(100, 0);
   expect(value).not.toMatch(/secret123|ignoreThis|deviceId|groupId|fingerprint|userAgent|address|candidate|streamId|label|sdp/i);
   expect(JSON.parse(value)).toMatchObject({ device: { wechat: "8.0" }, test: { status: "done", quiet: { rmsDb: expect.any(Number) }, speech: { peakDb: expect.any(Number) } } });
-  expect(await page.evaluate(() => window.capture.getTracks().every(track => track.readyState === "ended"))).toBe(true);
+  expect(await page.evaluate(() => window.capture.getAudioTracks().map(track => track.readyState))).toEqual(["ended"]);
   expect(sockets).toEqual([`wss://${new URL(page.url()).host}/ws`]);
   await expect(page.getByRole("button", { name: "发送诊断报告" })).toHaveCount(0);
   for (const loop of [parsed.test.opus, parsed.test.encrypted, parsed.test.encrypted.reverse]) {
@@ -111,7 +111,9 @@ test("diagnostic runs in one tap, releases input and copies only allowed data", 
       sourceAudio: expect.any(Number), offer: expect.any(Number), track: expect.any(Number) });
     expect(probe.timelineMs.end).toBeGreaterThanOrEqual(probe.timelineMs.decodedAudio);
   }
-  expect(await page.evaluate(() => window.localPeers.every(peer => peer.signalingState === "closed"))).toBe(true);
+  const states = await page.evaluate(() => window.localPeers.map(peer => peer.signalingState));
+  expect(states.length).toBeGreaterThan(0);
+  expect(new Set(states)).toEqual(new Set(["closed"]));
   await page.getByText("查看完整报告").click();
   await page.getByLabel("系统固件版本（选填）").fill("PD2303C_A_test");
   await copy.click();
@@ -121,6 +123,7 @@ test("diagnostic runs in one tap, releases input and copies only allowed data", 
   await page.getByText("停止诊断").click();
   await expect(page.getByText("开始诊断")).toBeVisible();
   expect(await page.evaluate(() => window.capture.getAudioTracks()[0].readyState)).toBe("ended");
+  await page.close();
 });
 
 test("diagnostic cancellation during loopback closes all local media and workers", async ({ page }) => {
@@ -214,7 +217,8 @@ test("guided diagnosis keeps a local report if microphone permission is denied",
   const report = JSON.parse(await page.getByLabel("诊断报告", { exact: true }).inputValue());
   expect(report.test.micError).toBe("NotAllowedError");
   expect(report.lastCall).toBeNull();
-  expect(outbound.every(frame => JSON.parse(frame).type === "diagnostic_watch")).toBe(true);
+  await expect.poll(() => outbound.length).toBeGreaterThan(0);
+  for (const frame of outbound) expect(JSON.parse(frame)).toEqual({ type: "diagnostic_watch" });
 });
 
 test("diagnostic call summary is available after hangup only on this page", async ({ browser }) => {
@@ -241,6 +245,11 @@ test("diagnostic call summary is available after hangup only on this page", asyn
   await expect(guest.locator("audio")).toHaveJSProperty("muted", false);
   await expect(guest.locator(".call-screen .profile > span")).toHaveText(/0:0[1-9]/, { timeout: 5000 });
   await guest.locator(".control.danger").click();
+  await guest.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  });
+  await guest.getByText("邀请通话").click();
+  await expect(guest.locator(".toast")).toHaveText("请允许微信和网页使用麦克风");
   await guest.getByRole("button", { name: "完整指纹", exact: true }).click();
   await guest.getByText("通话诊断").click();
   const read = () => guest.locator("textarea").inputValue();
@@ -266,6 +275,7 @@ test("diagnostic call summary is available after hangup only on this page", asyn
   await guest.goto("/debug");
   await expect(guest.getByText("开始诊断")).toBeVisible();
   await expect(guest.locator("textarea")).toHaveCount(0);
+  await Promise.all([guest.close(), host.close()]);
 });
 
 async function pair(browser, setup, waitForAudio = true) {
@@ -385,8 +395,15 @@ test("older encoded streams automatically switch to exclusive Web Audio and reco
       constructor(...args) { super(...args); window.output = this; }
       createMediaStreamSource(stream) {
         const source = super.createMediaStreamSource(stream);
-        window.level = this.createAnalyser();
-        source.connect(window.level);
+        const connect = source.connect.bind(source);
+        source.connect = target => {
+          if (target !== this.destination) return connect(target);
+          const level = this.createAnalyser();
+          connect(level);
+          const output = level.connect(target);
+          window.level = level;
+          return output;
+        };
         return source;
       }
     };
@@ -402,6 +419,7 @@ test("older encoded streams automatically switch to exclusive Web Audio and reco
   await expect.poll(() => guest.evaluate(() => window.output?.state), { timeout: 4000 }).toBe("running");
   await expect(audio).toHaveJSProperty("muted", true);
   await expect.poll(() => guest.evaluate(() => {
+    if (!window.level) return false;
     const samples = new Float32Array(window.level.frequencyBinCount);
     window.level.getFloatFrequencyData(samples);
     const peak = Math.max(...samples);

@@ -1,0 +1,15 @@
+**
+!LICENSE
+!web/package.json
+!web/package-lock.json
+!web/app.html
+!web/vite.config.js
+!web/src/**/*.js
+!web/src/**/*.vue
+!web/src/**/*.css
+!web/public/*.webmanifest
+!web/public/*.png
+!web/public/*.svg
+!web/Caddyfile
+!web/Caddyfile.proxy
+!web/common.caddy

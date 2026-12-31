@@ -7,6 +7,7 @@
 | 组件 | 职责 |
 | --- | --- |
 | [Vue 客户端](../web/src/App.vue) | 通话状态、媒体权限、信令与资源释放 |
+| [会话](../web/src/call/session.js) · [邀请信令](../web/src/call/signaling.js) | 每次通话独立处理消息和计时。挂断或取消后清理计时器，晚到的旧消息失效。 |
 | [电话](../web/src/phone/PhoneHome.vue) · [接听线路](../web/src/phone/line.js) · [本机数据](../web/src/phone/book.js) · [设备](../web/src/phone/device.js) | 本机身份、联系人、记录和标签页归属 |
 | [会话密钥](../web/src/rtc/e2ee.js) · [媒体 Worker](../web/src/rtc/e2ee-worker.js) · [播放](../web/src/rtc/playback.js) | 对端认证、编码帧与本机输出 |
 | [诊断](../web/src/diagnostics/Diagnostics.vue) · [报告传输](../web/src/diagnostics/reportLink.js) | 本机自测和用户主动投递在线收件页 |

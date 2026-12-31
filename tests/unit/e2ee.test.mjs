@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { debugStats, summarize } from "../../web/src/diagnostics/callStats.js";
 import { generateDevice, identify, isFingerprint, sign, verify } from "../../web/src/phone/device.js";
 
 import {
@@ -36,9 +38,9 @@ test("device identity is non-exportable and verifies only its own exact session"
 });
 
 test("generated secret uses the expected Crockford Base32 length", () => {
-  for (let i = 0; i < 20; i += 1) {
-    assert.match(generateSecret(), /^[0-9A-HJKMNP-TV-Z]{26}$/);
-  }
+  const samples = Array.from({ length: 20 }, () => generateSecret());
+  for (const sample of samples) assert.match(sample, /^[0-9A-HJKMNP-TV-Z]{26}$/);
+  assert.equal(new Set(samples).size, samples.length);
 });
 
 test("invite packs room and secret into one 30-character Base58 token", () => {
@@ -184,13 +186,51 @@ test("reflected auth tag does not verify as the peer role", async () => {
   const hostTag = await hmacBase64(host.sendAuthKey, transcript("host"));
   const guestTag = await hmacBase64(guest.sendAuthKey, transcript("guest"));
   const verifiedGuestTag = await hmacBase64(host.verifyAuthKey, transcript("guest"));
-  const reflectedHostTag = await hmacBase64(host.verifyAuthKey, transcript("guest"));
   assert.equal(constantTimeEqual(verifiedGuestTag, guestTag), true);
-  assert.equal(constantTimeEqual(reflectedHostTag, hostTag), false);
+  assert.equal(constantTimeEqual(verifiedGuestTag, hostTag), false);
 });
 
-test("verifier and constant-time comparison are stable", async () => {
-  assert.equal(await passwordVerifier(SECRET), await passwordVerifier(SECRET));
+test("room verifier matches the protocol and distinguishes different inputs", async () => {
+  const expected = createHash("sha256").update("mimiim-room-v1|" + SECRET).digest("hex");
+  assert.equal(await passwordVerifier(SECRET), expected);
+  assert.notEqual(await passwordVerifier("B".repeat(26)), expected);
   assert.equal(constantTimeEqual("same", "same"), true);
   assert.equal(constantTimeEqual("same", "diff"), false);
+  assert.equal(constantTimeEqual("same", "same!"), false);
+});
+
+test("audio statistics use the selected ICE pair regardless of report order", async () => {
+  const transport = { id: "transport", type: "transport", selectedCandidatePairId: "direct" };
+  const direct = { id: "direct", type: "candidate-pair", state: "succeeded", nominated: true,
+    localCandidateId: "host", remoteCandidateId: "host-peer" };
+  const relay = { ...direct, id: "relayed", localCandidateId: "relay", remoteCandidateId: "relay-peer" };
+  async function check(records, expected) {
+    const report = new Map(records.map(record => [record.id, record]));
+    for (const candidateType of ["host", "relay"]) {
+      report.set(candidateType, { type: "local-candidate", candidateType });
+      report.set(candidateType + "-peer", { type: "remote-candidate", candidateType });
+    }
+    const { pair } = await debugStats({ getStats: async () => report });
+    const { relay: relayed } = summarize(report);
+    if (!expected) {
+      assert.equal(pair, null);
+      assert.equal(relayed, void 0);
+    } else {
+      assert.equal(pair.localType, expected);
+      assert.equal(pair.remoteType, expected);
+      assert.equal(relayed, expected === "relay");
+    }
+  }
+  await check([transport, direct, relay], "host");
+  await check([relay, direct, transport], "host");
+  await check([{ ...transport, selectedCandidatePairId: relay.id }, relay, direct], "relay");
+  await check([transport, relay], null);
+  await check([relay, transport], null);
+  await check([transport, { ...direct, state: "failed" }, relay], null);
+  await check([transport, { ...transport, id: "other", selectedCandidatePairId: relay.id }, direct, relay], null);
+  await check([direct], "host");
+  await check([direct, { ...relay, selected: true }], "relay");
+  await check([direct, relay], null);
+  await check([{ ...direct, selected: false }], null);
+  await check([{ ...direct, state: "failed" }], null);
 });

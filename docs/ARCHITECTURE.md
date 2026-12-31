@@ -7,6 +7,7 @@
 | Component | Responsibility |
 | --- | --- |
 | [Vue client](../web/src/App.vue) | Call state, media permissions, signaling and teardown |
+| [Call session](../web/src/call/session.js) · [Invitation signaling](../web/src/call/signaling.js) | Serialize messages per call, cancel deadlines on teardown and discard late events from older calls. |
 | [Phone](../web/src/phone/PhoneHome.vue) · [Phone line](../web/src/phone/line.js) · [Book](../web/src/phone/book.js) · [Device](../web/src/phone/device.js) | Local identity, contacts, history and tab ownership |
 | [Session keys](../web/src/rtc/e2ee.js) · [Media worker](../web/src/rtc/e2ee-worker.js) · [Playback](../web/src/rtc/playback.js) | Peer authentication, encoded frames and local output |
 | [Diagnostics](../web/src/diagnostics/Diagnostics.vue) · [Report transport](../web/src/diagnostics/reportLink.js) | Local probes and explicit delivery to a live inbox |

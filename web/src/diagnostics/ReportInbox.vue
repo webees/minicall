@@ -1,16 +1,18 @@
 <script setup>
 import { chinese, locale, t } from "../shared/i18n.js";
-import { onBeforeUnmount, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import { receiveReports } from "./reportLink.js";
 
 const emit = defineEmits(["back"]);
 const passcode = ref(""), notice = ref(""), busy = ref(false), online = ref(false);
+const tooLong = computed(() => [...passcode.value].length > 128);
+const canLogin = computed(() => !busy.value && !!passcode.value && !tooLong.value);
 const reports = shallowRef([]), selected = shallowRef(null), field = ref(null);
 const inviting = ref(false);
 let disconnect, sequence = 0;
 
 function login() {
-  if (busy.value || !passcode.value) return;
+  if (!canLogin.value) return;
   busy.value = true;
   notice.value = "";
   disconnect = receiveReports(passcode.value, data => {
@@ -69,8 +71,8 @@ onBeforeUnmount(() => {
     <header><button @click="exit">{{ t(online ? '退出接收' : '返回') }}</button><b>{{ t('诊断分析') }}</b><span /></header>
     <form v-if="!online" @submit.prevent="login">
       <h1>{{ t('输入诊断密码') }}</h1>
-      <input v-model="passcode" type="password" required maxlength="128" autocomplete="off" :aria-label="t('诊断密码')" :disabled="busy" />
-      <button class="primary" :disabled="busy || !passcode">{{ t(busy ? '正在验证' : '确认') }}</button>
+      <input v-model="passcode" type="password" required :aria-invalid="tooLong" autocomplete="off" :aria-label="t('诊断密码')" :disabled="busy" />
+      <button class="primary" :disabled="!canLogin">{{ t(busy ? '正在验证' : '确认') }}</button>
     </form>
     <template v-else>
       <p class="online">● {{ t('在线接收中') }} · {{ reports.length }} {{ chinese ? '份报告' : reports.length === 1 ? 'report' : 'reports' }}</p>
@@ -93,7 +95,7 @@ onBeforeUnmount(() => {
         <small>{{ t('仅保留最近 20 份，退出、断线或刷新后清除。') }}</small>
       </template>
     </template>
-    <p role="status">{{ t(notice) }}</p>
+    <p role="status">{{ t(tooLong ? '诊断密码不能超过 128 个字符' : notice) }}</p>
   </section>
 </template>
 

@@ -89,12 +89,27 @@ function levels(stat) {
   }
 }
 
+function selectedPair(stats) {
+  const transportIds = new Set(), selected = [], nominated = [];
+  stats.forEach(stat => {
+    if (stat.type === "transport" && stat.selectedCandidatePairId) transportIds.add(stat.selectedCandidatePairId);
+    if (stat.type !== "candidate-pair" || stat.state !== "succeeded") return;
+    if (stat.selected) selected.push(stat);
+    else if (stat.nominated && stat.selected !== false) nominated.push(stat);
+  });
+  if (transportIds.size) {
+    if (transportIds.size !== 1) return null;
+    const pair = stats.get([...transportIds][0]);
+    return pair?.type === "candidate-pair" && pair.state === "succeeded" ? pair : null;
+  }
+  const candidates = selected.length ? selected : nominated;
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 export function summarize(stats) {
   const result = {};
-  let pair;
+  const pair = selectedPair(stats);
   stats.forEach(stat => {
-    if (stat.type === "transport" && stat.selectedCandidatePairId) pair = stats.get(stat.selectedCandidatePairId);
-    if (!pair && stat.type === "candidate-pair" && stat.nominated && stat.state === "succeeded") pair = stat;
     if ((stat.kind || stat.mediaType) !== "audio") return;
     if (stat.type === "media-source") {
       result.micDb = levels(stat);
@@ -169,11 +184,8 @@ export async function finishDiagnostics(connection, track, state) {
 export async function debugStats(connection) {
   const report = await connection.getStats();
   const codecs = new Set();
-  let pair = null;
+  const pair = selectedPair(report);
   report.forEach(stat => {
-    if (stat.type === "candidate-pair" && stat.state === "succeeded" && (stat.selected || stat.nominated)) {
-      pair = stat;
-    }
     if (!["inbound-rtp", "outbound-rtp"].includes(stat.type)) return;
     if (stat.kind !== "audio" && stat.mediaType !== "audio") return;
     const mime = report.get(stat.codecId)?.mimeType;

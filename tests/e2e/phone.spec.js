@@ -4,6 +4,15 @@ const tap = (page, name) => button(page, name).click({ timeout: 4500 });
 const number = page => page.locator(".number").innerText();
 const online = page => expect(page.locator(".home")).toHaveAttribute("data-line", "online", { timeout: 7000 });
 
+async function openHome(page) {
+  if (process.env.MINICALL_PREVIEW === "1") {
+    await page.routeWebSocket("**/ws", socket => socket.onMessage(payload => {
+      if (JSON.parse(payload).type === "hello") socket.send(JSON.stringify({ type: "online" }));
+    }));
+  }
+  await page.goto("/");
+}
+
 async function phone(browser, query = "?debug=1") {
   const context = await browser.newContext({ locale: "zh-CN", permissions: ["microphone"], ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
@@ -25,7 +34,7 @@ for (const [locale, chinese] of [["zh-TW", true], ["zh-Hans", true], ["en-GB", f
   test(`phone language follows the primary locale ${locale}`, async ({ browser }) => {
     const page = await browser.newPage({ locale, ignoreHTTPSErrors: true, viewport: { width: 320, height: 640 } });
     try {
-      await page.goto("/");
+      await openHome(page);
       const name = chinese ? "电话" : "Phone";
       await expect(page.locator("html")).toHaveAttribute("lang", chinese ? "zh-CN" : "en");
       await expect(page.locator('meta[name="apple-mobile-web-app-title"]')).toHaveAttribute("content", name);
@@ -69,7 +78,7 @@ test("diagnostic bundle loads on demand and keeps the progress indicator", async
     await route.continue();
   });
   try {
-    await page.goto("/");
+    await openHome(page);
     await expect(button(page, "拨打号码")).toBeVisible();
     expect(requests).toHaveLength(0);
     await page.goto("/debug", { waitUntil: "domcontentloaded" });
@@ -83,7 +92,7 @@ test("diagnostic bundle loads on demand and keeps the progress indicator", async
 });
 
 test("interface text stays unselectable while phone inputs remain editable", async ({ page }) => {
-  await page.goto("/");
+  await openHome(page);
   const number = page.locator(".number");
   await expect(number).toBeVisible();
   await number.dblclick();
@@ -103,7 +112,7 @@ test("interface text stays unselectable while phone inputs remain editable", asy
 });
 
 test("list titles stay top aligned and keyboard focus stays inside the bottom bar", async ({ page }) => {
-  await page.goto("/");
+  await openHome(page);
   for (const [width, height] of [[480, 620], [360, 740], [320, 480]]) {
     await page.setViewportSize({ width, height });
     for (const title of ["最近通话", "联系人"]) {
@@ -121,7 +130,7 @@ test("list titles stay top aligned and keyboard focus stays inside the bottom ba
 });
 
 test("dial buttons stay separated on mobile without small viewport units", async ({ page }) => {
-  await page.goto("/");
+  await openHome(page);
   await expect(button(page, "复制号码")).toBeEnabled();
   await page.evaluate(() => {
     for (const sheet of document.styleSheets) {
@@ -215,13 +224,21 @@ test("contact, authenticated relay call, mute, history, callback and clear", asy
     for (const page of [caller, guest]) expect(await page.evaluate(() => window.tracks.length)).toBe(0);
     await tap(guest, "接听");
     await Promise.all([live(caller), live(guest)]);
+    const audioStates = page => page.evaluate(() => window.tracks.filter(track => track.kind === "audio").map(track => track.readyState));
+    for (const page of [caller, guest]) {
+      expect(await audioStates(page)).toEqual(["live"]);
+      await expect.poll(() => page.evaluate(() => window.__mimiimDebug.stats())).toMatchObject({
+        pair: { state: "succeeded", localType: "relay", remoteType: "relay" }
+      });
+    }
     await tap(caller, "静音");
     await expect(guest.locator(".mute-mark")).toBeVisible();
     await tap(caller, "取消静音");
+    await expect(guest.locator(".mute-mark")).toHaveCount(0);
     await expect(caller.locator(".profile span")).not.toHaveText("00:00");
     await tap(guest, "结束");
     await expect(caller.locator("h1")).toHaveText("联系人");
-    for (const page of [caller, guest]) expect(await page.evaluate(() => window.tracks.every(track => track.readyState === "ended"))).toBe(true);
+    for (const page of [caller, guest]) await expect.poll(() => audioStates(page)).toEqual(["ended"]);
     await caller.locator(".summary").click();
     await expect(caller.locator(".contact-number")).toHaveText(short);
     await expect(caller.locator(".fingerprint-value")).toBeHidden();
@@ -367,18 +384,29 @@ test("failed identity verification fails closed", async ({ browser }) => {
     await expect(caller.locator(".contact-number")).toHaveText(short);
     await expect(caller.locator("summary")).toHaveCount(0);
     await expect(guest.locator(".dial")).toBeVisible({ timeout: 3000 });
-    expect(await caller.evaluate(() => window.tracks.every(track => track.readyState === "ended"))).toBe(true);
+    expect(await caller.evaluate(() => window.tracks.filter(track => track.readyState === "live").length)).toBe(0);
   } finally { await caller.close(); await guest.close(); }
 });
 
 test("invalid invite, restored page, changed pin, swipe delete and local erase", async ({ browser }) => {
   const caller = await phone(browser), guest = await phone(browser);
   try {
+    const sockets = [];
+    caller.on("websocket", socket => sockets.push(socket));
     await caller.goto("/#invalid");
     await expect(caller.locator(".toast")).toHaveText("无效的邀请链接");
+    await online(caller);
+    const originalNumber = await number(caller);
+    const socket = sockets.at(-1);
+    expect(socket.isClosed()).toBe(false);
     await caller.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await expect(caller.locator(".home")).toHaveAttribute("data-line", "offline");
+    await expect.poll(() => socket.isClosed()).toBe(true);
     await caller.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
     await online(caller);
+    expect(sockets.at(-1)).not.toBe(socket);
+    expect(sockets.at(-1).isClosed()).toBe(false);
+    expect(await number(caller)).toBe(originalNumber);
     const id = (await fingerprint(guest)).replaceAll(" ", "");
     await dial(caller, id);
     await expect(caller.locator(".toast")).toHaveText("请输入 16 位号码");

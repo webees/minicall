@@ -7,8 +7,10 @@ import { usePlayback } from "./rtc/playback.js";
 import { openMicrophone, reserveMicrophone } from "./rtc/microphone.js";
 import CallPresence from "./phone/CallPresence.vue";
 import CallIcons from "./shared/CallIcons.vue";
-import { debugStats, finishDiagnostics, recentCall, timeline, traceCall } from "./diagnostics/callStats.js";
-import { signalingUrl, usePhoneLine } from "./phone/line.js";
+import { debugStats, finishDiagnostics, timeline, traceCall } from "./diagnostics/callStats.js";
+import { usePhoneLine } from "./phone/line.js";
+import { createCallSession } from "./call/session.js";
+import { openInvitation, sendMessage } from "./call/signaling.js";
 import PhoneHome from "./phone/PhoneHome.vue";
 import Avatar from "./shared/Avatar.vue";
 import {
@@ -36,7 +38,7 @@ import {
 const props = defineProps({ testing: Boolean, invitation: Object });
 const emit = defineEmits(["finished"]);
 const supported = ref(true);
-let testTimer, finalStats;
+let finalStats;
 const phase = ref("idle");
 const room = ref("");
 const secret = ref("");
@@ -68,7 +70,7 @@ const endLabel = computed(() => {
   return phase.value === "waiting" ? "结束" : "取消";
 });
 
-let ws = null;
+let invitation;
 let pc = null;
 let callTrace, handshake;
 let localStream = null;
@@ -87,13 +89,12 @@ let pendingDescription = null;
 let authTag = null;
 let peerAuthTag = null;
 let copyTimer = null;
-let connectTimer = null;
 let makingOffer = false;
 let lastRestart = -Infinity;
 let audioReady = false;
 let decryptedFrames = 0;
 let noticeTimer = null;
-let sessionEpoch = 0;
+let current = createCallSession();
 let localTurnReady = false;
 let peerTurnReady = false;
 let iceRestarts = 0;
@@ -124,57 +125,65 @@ function finish(result) {
 const phone = usePhoneLine({
   phase,
   showNotice,
-  onPause: () => startOver(undefined, "pagehide"),
+  onPause: () => phase.value === "idle" ? newSession() : startOver(undefined, "pagehide"),
   onClose(code) {
-    if (!peer.value) return false;
+    if (!peer.value) {
+      newSession();
+      return false;
+    }
     fail("连接已断开", "signal-closed", code);
     return true;
   },
   onMessage: handlePhoneMessage
 });
 const { line, connect, disconnect, pause, resume } = phone;
-let queue = Promise.resolve();
+function newSession() {
+  current.close();
+  current = createCallSession();
+  return current;
+}
 
 function handlePhoneMessage(msg, socket) {
-  if (msg.type === "ended" && msg.call === room.value && peer.value) {
-    queue = Promise.resolve();
+  if (msg.type === "ended") {
+    if (msg.call === current.pendingCall && !peer.value) {
+      newSession();
+      return;
+    }
+    if (!peer.value || (msg.call !== room.value && msg.call !== current.pendingCall)) return;
     const reason = msg.reason === "cancelled" && !isHost.value ? "未接来电" : reasons[msg.reason];
     startOver(reason, msg.reason === "disconnected" ? "peer-disconnected" : "peer-ended");
     if (msg.reason !== "ended") showNotice(reason);
     return;
   }
-  const epoch = sessionEpoch;
-  queue = queue.then(async () => {
-    if (socket !== phone.socket || epoch !== sessionEpoch) return;
-    if (msg.type === "unavailable") {
-      if (phase.value === "outgoing") {
-        startOver(reasons[msg.reason]);
-        showNotice(reasons[msg.reason]);
-      }
-    } else if (msg.type === "ended" && msg.call === room.value && peer.value) {
+  if (msg.type === "ringing") {
+    if (msg.incoming && phase.value !== "idle") return send({ type: "hangup", call: msg.call });
+    current.pendingCall = msg.call;
+  }
+  const session = current;
+  session.enqueue(async () => {
+    if (socket !== phone.socket) return;
+    if (msg.type === "unavailable" && phase.value === "outgoing") {
       startOver(reasons[msg.reason]);
+      showNotice(reasons[msg.reason]);
     } else if (msg.type === "ringing") {
       const device = await identify(msg.key);
-      if (socket !== phone.socket || epoch !== sessionEpoch) return;
-      if (msg.incoming && phase.value !== "idle") {
-        send({ type: "hangup", call: msg.call });
-        return;
-      }
+      if (session !== current || socket !== phone.socket || msg.call !== session.pendingCall) return;
+      session.pendingCall = null;
       if (!msg.incoming && peer.value?.number !== device.number) throw Error("对方身份不匹配");
       if (msg.incoming) beginDirect(device, false);
       room.value = msg.call;
-      try { checkIdentity(device); }
-      catch (error) { return fail(error.message); }
+      checkIdentity(device);
       peer.value = device;
       entry.fingerprint = device.fingerprint;
     } else if (msg.type === "answered" && msg.call === room.value && ringing.value) {
       if (!isHost.value && !accepted) return fail("未接听，已拒绝连接");
-      await handleServer({ ...msg, type: "guest_joined" }, epoch);
+      session.clearDeadlines();
+      await handleServer({ ...msg, type: "guest_joined" }, session);
     } else if (peer.value && !ringing.value && ["signal", "mute", "ice_refresh"].includes(msg.type)) {
-      await handleServer(msg, epoch);
+      await handleServer(msg, session);
     }
-  }).catch(error => {
-    if (socket !== phone.socket || epoch !== sessionEpoch) return;
+  }, error => {
+    if (socket !== phone.socket) return;
     if (peer.value) fail(error.message || "身份认证失败");
     else socket.close();
   });
@@ -182,15 +191,17 @@ function handlePhoneMessage(msg, socket) {
 
 function beginDirect(person, outgoing = true) {
   if (phase.value !== "idle") return;
+  if (outgoing && current.pendingCall) return showNotice("语音来电");
   if (line.value !== "online") return showNotice(line.value === "secondary" ? "请在主标签页拨打" : "电话尚未连接");
   if (person.number === me.value.number) return showNotice("不能拨打本机号码");
   clearNotice();
-  ++sessionEpoch;
+  if (outgoing) newSession();
   peer.value = person;
   entry = { number: person.number, fingerprint: person.fingerprint || "", outgoing, start: Date.now(), verified: false };
   role.value = outgoing ? "host" : "guest";
   phase.value = outgoing ? "outgoing" : "incoming";
   status.value = outgoing ? "正在呼叫…" : "语音来电";
+  current.after(35000, () => fail("连接超时，请重试", "ring-timeout"));
   if (outgoing) send({ type: "dial", to: person.number });
 }
 
@@ -216,7 +227,7 @@ function shareTranscript(sender, fingerprint) {
 
 async function shareNumber() {
   if (peer.value || !me.value || !secure.value || proofSent) return;
-  const session = sessionEpoch;
+  const session = current;
   try {
     if (!sharing.value) {
       sharing.value = true;
@@ -240,9 +251,7 @@ onMounted(() => {
     return;
   }
   if (props.testing) {
-    recentCall.value = null;
     if (props.invitation) {
-      testTimer = setTimeout(() => fail("测试通话连接超时"), 35000);
       room.value = props.invitation.room;
       secret.value = props.invitation.secret;
       joinFromLink();
@@ -302,55 +311,24 @@ function setHash(token = "") {
   }
 }
 
-function openSocket(firstMessage) {
-  const socket = new WebSocket(signalingUrl);
-  ws = socket;
-  let chain = Promise.resolve();
-  const stale = () => ws !== socket;
-  connectTimer = setTimeout(() => {
-    if (!stale()) fail("连接超时，请重试");
-  }, 15000);
-  socket.onopen = () => {
-    if (!stale()) send(firstMessage);
-  };
-  socket.onmessage = (event) => {
-    if (stale()) return;
-    if (phase.value === "creating" || phase.value === "joining") clearTimeout(connectTimer);
-    chain = chain
-      .then(() => {
-        if (!stale()) return handleServer(JSON.parse(event.data), sessionEpoch);
-      })
-      .catch((error) => {
-        if (!stale()) fail(error?.message || "连接处理失败");
-      });
-  };
-  socket.onerror = () => { if (!stale()) fail("网络连接失败", "signal-error"); };
-  socket.onclose = event => { if (!stale()) fail("连接已断开", "signal-closed", event.code); };
+function openSocket(request) {
+  invitation = openInvitation(request, message => {
+    const session = current;
+    if (message.type === "guest_left" || message.type === "dissolved") {
+      handleServer(message, session).catch(() => fail("连接处理失败"));
+      return;
+    }
+    session.enqueue(() => handleServer(message, session), error => fail(error?.message || "连接处理失败"));
+  }, fail);
 }
 
 function closeSocket() {
-  clearTimeout(connectTimer);
-  const socket = ws;
-  ws = null;
-  if (!socket) {
-    return;
-  }
-  socket.onopen = null;
-  socket.onmessage = null;
-  socket.onerror = null;
-  socket.onclose = null;
-  if (socket.readyState < WebSocket.CLOSING) {
-    socket.close();
-  }
+  invitation?.close();
+  invitation = null;
 }
 
 function send(message) {
-  const socket = ws || phone.socket;
-  if (socket?.readyState !== WebSocket.OPEN) return;
-  if (peer.value && ["signal", "mute"].includes(message.type)) {
-    message = { ...message, type: message.type === "signal" ? "forward" : "mic", call: room.value };
-  }
-  socket.send(JSON.stringify(message));
+  sendMessage(invitation?.socket || phone.socket, message, peer.value && room.value);
 }
 
 function sendSignal(data) {
@@ -358,7 +336,7 @@ function sendSignal(data) {
 }
 
 function sessionAlive(session) {
-  return session === sessionEpoch && (peer.value ? phone.socket : ws)?.readyState === WebSocket.OPEN;
+  return session === current && (peer.value ? phone.socket : invitation?.socket)?.readyState === WebSocket.OPEN;
 }
 
 async function createRoom() {
@@ -366,7 +344,7 @@ async function createRoom() {
   if (line.value === "secondary") return showNotice("请在主标签页发起通话");
   clearNotice();
   disconnect();
-  const session = ++sessionEpoch;
+  const session = newSession();
   role.value = "host";
   phase.value = "creating";
   try {
@@ -374,23 +352,24 @@ async function createRoom() {
     status.value = "正在创建房间";
     secret.value = generateSecret();
     const h = await passwordVerifier(secret.value);
-    if (session === sessionEpoch) openSocket({ type: "create", h });
+    if (session === current) openSocket({ type: "create", h });
   } catch (error) {
-    if (session === sessionEpoch) fail(error?.message || "无法创建房间");
+    if (session === current) fail(error?.message || "无法创建房间");
   }
 }
 
 async function joinFromLink() {
   disconnect();
-  const session = ++sessionEpoch;
+  const session = newSession();
+  if (props.testing) session.after(35000, () => fail("测试通话连接超时"));
   role.value = "guest";
   phase.value = "joining";
   status.value = "正在加入房间";
   try {
     const h = await passwordVerifier(secret.value);
-    if (session === sessionEpoch) openSocket({ type: "join", room: room.value, h });
+    if (session === current) openSocket({ type: "join", room: room.value, h });
   } catch (error) {
-    if (session === sessionEpoch) fail(error?.message || "无法加入房间");
+    if (session === current) fail(error?.message || "无法加入房间");
   }
 }
 
@@ -412,13 +391,14 @@ async function handleServer(message, session) {
       break;
     case "joined":
     case "guest_joined": {
-      if (props.testing && isHost.value) testTimer = setTimeout(() => fail("测试通话连接超时"), 35000);
       if (message.type === "joined") acceptRoom(message);
       if (!peer.value) entry = { number: "", fingerprint: "", outgoing: isHost.value, start: Date.now() };
       iceServers = message.ice_servers || [];
       clearNotice();
       online.value = 2;
       phase.value = "connecting";
+      if (!props.testing) session.after(45000, () => fail("连接超时，请重试", "setup-timeout"));
+      else if (isHost.value) session.after(35000, () => fail("测试通话连接超时"));
       handshake = timeline();
       if (localTrack) handshake.mark("micReady");
       const [ready] = await Promise.all([localTrack || acquireMicrophone(session), beginEcdh(session)]);
@@ -450,7 +430,7 @@ async function handleServer(message, session) {
       startOver(undefined, "room-closed");
       break;
     case "room_full":
-      fail("房间已满");
+      fail(phase.value === "creating" ? "当前网络已有通话，请稍后重试" : "房间已满");
       break;
     case "banned":
       fail("该 IP 已被临时封禁 24 小时");
@@ -475,14 +455,10 @@ function acceptRoom(message) {
 }
 
 async function acquireMicrophone(session) {
-  recentCall.value = null;
-  clearTimeout(connectTimer);
-  const deadline = connectTimer = setTimeout(() => {
-    if (session === sessionEpoch) fail("麦克风申请超时，请检查权限后重试");
-  }, 30000);
+  const stopTimer = session.after(30000, () => fail("麦克风申请超时，请检查权限后重试"));
   try {
-    const isCurrent = () => session === sessionEpoch;
-    if (navigator.locks && !mediaLock) {
+    const isCurrent = () => session === current;
+    if (phone.locksAvailable && !mediaLock) {
       const release = await reserveMicrophone(isCurrent);
       if (!isCurrent()) {
         release?.();
@@ -507,7 +483,7 @@ async function acquireMicrophone(session) {
     handshake?.mark("micReady");
     return true;
   } finally {
-    clearTimeout(deadline);
+    stopTimer();
   }
 }
 
@@ -581,9 +557,9 @@ function setupPeerConnection() {
     iceServers,
     iceTransportPolicy: forceRelay ? "relay" : "all"
   });
-  const session = sessionEpoch;
+  const session = current;
   callTrace = traceCall(handshake, pc, remoteAudioEl.value, () => {
-    if (session === sessionEpoch && secure.value && !audioReady) {
+    if (session === current && secure.value && !audioReady) {
       fail(wechat ? t("音频解密未启动，") + browserHint : "未能解密音频，请更换浏览器重试");
     }
   }, receiving => playback.checkProgress(receiving && !peerMuted.value && pc?.connectionState === "connected"));
@@ -605,7 +581,7 @@ function setupPeerConnection() {
     throw new Error(wechat ? browserHint : "无法启用加密音频");
   }
   pc.ontrack = ({ track, receiver }) => {
-    if (session !== sessionEpoch) return;
+    if (session !== current) return;
     callTrace?.mark("remoteTrack");
     if (track.kind !== "audio" || receiver !== expectedReceiver) return fail("音频轨道不匹配", "track-mismatch");
     if (remoteStream) {
@@ -622,12 +598,12 @@ function setupPeerConnection() {
 function startWorker(key, mode, direction) {
   callTrace?.mark(mode + "Create");
   const worker = new Worker(new URL("./rtc/e2ee-worker.js", import.meta.url));
-  const session = sessionEpoch;
+  const session = current;
   worker.onerror = () => {
-    if (session === sessionEpoch) fail("加密音频处理失败", "worker-error");
+    if (session === current) fail("加密音频处理失败", "worker-error");
   };
   worker.onmessage = ({ data }) => {
-    if (session !== sessionEpoch) return;
+    if (session !== current) return;
     callTrace?.worker(mode, data);
     if (data.type === "failed") return fail("加密音频处理失败", mode + "-failed");
     if (mode === "decrypt" && data.type === "audio_ready") {
@@ -668,7 +644,7 @@ async function createOffer(session, restart = null) {
     callTrace.mark("offerSent");
     if (restart) iceRestarts++;
   } finally {
-    if (session === sessionEpoch) makingOffer = false;
+    if (session === current) makingOffer = false;
   }
 }
 
@@ -729,14 +705,11 @@ function updateConnection() {
       status.value = "正在连接音频";
       return;
     }
-    clearTimeout(connectTimer);
     callTrace.mark("live");
     if (!connectedAt) {
+      current.clearDeadlines();
       connectedAt = Date.now();
-      if (props.testing) {
-        clearTimeout(testTimer);
-        testTimer = setTimeout(leaveOrEnd, 20000);
-      }
+      if (props.testing) current.after(20000, leaveOrEnd);
       clock = setInterval(() => { elapsed.value = Math.max(0, Math.floor((Date.now() - connectedAt) / 1000)); }, 1000);
     }
     phase.value = "live";
@@ -748,7 +721,7 @@ function updateConnection() {
   reconnecting.value = true;
   status.value = "网络不稳定，正在重连";
   if (reconnectDeadline) return;
-  const session = sessionEpoch;
+  const session = current;
   reconnectTimer = setTimeout(() => {
     if (!sessionAlive(session) || pc?.connectionState === "connected") return;
     if (!isHost.value) return sendSignal({ kind: "restart_ice" });
@@ -953,11 +926,7 @@ async function maybeVerifyAuth(session) {
   secure.value = true;
   callTrace?.mark("authenticated");
   status.value = "正在连接音频";
-  connectTimer = setTimeout(() => {
-    if (sessionAlive(session) && phase.value === "connecting") {
-      fail(wechat ? t("未收到加密音频，") + browserHint : "音频连接超时");
-    }
-  }, 25000);
+  session.after(25000, () => fail(wechat ? t("未收到加密音频，") + browserHint : "音频连接超时"));
   updateConnection();
   syncMicrophone();
 }
@@ -979,15 +948,15 @@ function leaveOrEnd() {
 }
 
 async function copyLink() {
-  const session = sessionEpoch;
+  const session = current;
   try {
     await navigator.clipboard.writeText(inviteLink.value);
-    if (session !== sessionEpoch || phase.value !== "waiting") return;
+    if (session !== current || phase.value !== "waiting") return;
     clearTimeout(copyTimer);
     copyLabel.value = "已复制";
     copyTimer = setTimeout(() => (copyLabel.value = "复制链接"), 1600);
   } catch {
-    if (session === sessionEpoch) showNotice(props.testing ? "请长按下方链接复制" : "复制失败，请复制地址栏链接");
+    if (session === current) showNotice(props.testing ? "请长按下方链接复制" : "复制失败，请复制地址栏链接");
   }
 }
 
@@ -1010,9 +979,8 @@ function clearNotice() {
 }
 
 function resetCallState(keepAudio, cause, closeCode) {
-  clearTimeout(connectTimer);
+  newSession();
   clearReconnectTimers();
-  sessionEpoch += 1;
   handshake?.mark("ended");
   const trace = callTrace?.stop();
   callTrace = handshake = null;
@@ -1079,14 +1047,13 @@ function installDebug() {
       iceRestarts
     }),
     refreshTurn: () =>
-      handleServer({ type: "ice_refresh", ice_servers: iceServers }, sessionEpoch),
+      handleServer({ type: "ice_refresh", ice_servers: iceServers }, current),
     stats: () => pc ? debugStats(pc) : null
   };
 }
 
 function startOver(result = "未接通", cause, closeCode) {
   if (phase.value === "idle") return;
-  clearTimeout(testTimer);
   const wasLive = !!connectedAt;
   if (props.testing && wasLive) elapsed.value = Math.round((Date.now() - connectedAt) / 1000);
   if (peer.value && room.value) send({ type: "hangup", call: room.value });

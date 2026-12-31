@@ -32,6 +32,15 @@ class SetupTest(unittest.TestCase):
         self.assertFalse(self.secrets.exists())
         self.assertFalse(self.environment.exists())
 
+    def test_unicode_passcode_limit_counts_code_points(self):
+        boundary = "📞" * 128
+        for invalid in ("", boundary + "a"):
+            with self.assertRaises(SystemExit):
+                self.initialize(invalid, invalid)
+            self.assertFalse(self.secrets.exists())
+        self.initialize(boundary, boundary)
+        self.assertTrue((self.secrets / "diagnostic_auth").is_file())
+
     def test_init_preserves_existing_settings_and_secrets(self):
         self.initialize("local test", "local test")
         auth = self.secrets / "diagnostic_auth"

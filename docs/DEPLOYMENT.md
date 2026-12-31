@@ -2,13 +2,13 @@
 
 [English](DEPLOYMENT.md) · [简体中文](DEPLOYMENT.zh-CN.md) · [Documentation](README.md)
 
-Use one dedicated host. Follow the [quick start](../README.md) to initialize settings. The script creates missing files exclusively, uses a private umask and never rotates existing secrets. Keep `.env`, `.secrets` and Caddy volumes outside version control. Use a unique, randomly generated inbox passphrase stored in a password manager.
+Use a dedicated host. Run `python3 deploy/diagnostic-auth.py --init` from the project root. The initializer creates missing files with private permissions and preserves existing settings and secrets on subsequent runs. Keep `.env`, `.secrets` and Caddy volumes outside version control. Use a password manager to generate and store a unique random inbox passphrase of up to 128 Unicode code points.
 
 ## Before startup
 
 When upgrading from `frontend` and `backend` to `web` and `api`, first check for active rooms and stop the old services with the previous Compose configuration. This avoids port conflicts. Keep certificate volumes and update custom proxy targets, monitors and deployment commands. Legacy `MINICALL_FRONTEND_IMAGE` and `MINICALL_BACKEND_IMAGE` settings are still accepted. Rebuild the images so the embedded proxy uses the new API hostname.
 
-The backend and coturn run as numeric UID/GID 65532. Compose mounts local secrets by path. On Linux with rootful Docker, grant that UID read access after initialization. For rootless Docker, use the equivalent mapped UID. Keep the parent directory private. OrbStack file sharing may handle ownership differently.
+The API and coturn run as UID/GID `65532:65532`. Compose mounts the secret files by path. Keep their parent directory private. On Linux with standard rootful Docker, run these commands **after initialization and before the first start**. For rootless Docker, substitute the mapped host IDs. OrbStack may handle ownership differently.
 
 ```sh
 sudo chown 65532:65532 .secrets/turn_secret .secrets/diagnostic_auth

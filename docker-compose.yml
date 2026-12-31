@@ -16,7 +16,9 @@ services:
   api:
     <<: *service
     image: ${MINICALL_API_IMAGE:-${MINICALL_BACKEND_IMAGE:-}}
-    build: ./api
+    build:
+      context: .
+      dockerfile: api/Dockerfile
     user: "65532:65532"
     environment:
       TURN_SECRET_FILE: /run/secrets/turn_secret
@@ -36,7 +38,8 @@ services:
     <<: *service
     image: ${MINICALL_WEB_IMAGE:-${MINICALL_FRONTEND_IMAGE:-}}
     build:
-      context: ./web
+      context: .
+      dockerfile: web/Dockerfile
       args:
         VITE_ENABLE_TEST_HOOKS: ${VITE_ENABLE_TEST_HOOKS:-0}
     environment:
@@ -67,6 +70,8 @@ services:
       - "3478:3478/udp"
       - "49160-49223:49160-49223/udp"
     entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      TURN_MAPPING: ${TURN_EXTERNAL_IP:-127.0.0.1}/172.30.0.3
     command:
       - |
         umask 077
@@ -74,7 +79,7 @@ services:
           cat /etc/coturn/turnserver.conf
           printf '\nstatic-auth-secret=%s\n' "$$(cat /run/secrets/turn_secret)"
         } > /tmp/turnserver.conf
-        exec /usr/bin/turnserver -c /tmp/turnserver.conf --external-ip='${TURN_EXTERNAL_IP:-127.0.0.1}/172.30.0.3'
+        exec /usr/bin/turnserver -c /tmp/turnserver.conf --external-ip="$$TURN_MAPPING"
     volumes:
       - ./deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro
     secrets:

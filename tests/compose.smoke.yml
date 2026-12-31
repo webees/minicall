@@ -1,0 +1,55 @@
+name: minicall-smoke
+
+services:
+  api:
+    environment:
+      TRUSTED_PROXY_IP: 172.29.0.3
+      TURN_HOST: 192.0.2.3
+      MAX_CREATES_PER_MINUTE: 80
+      MAX_GLOBAL_CREATES_PER_MINUTE: 80
+      MAX_JOINS_PER_MINUTE: 80
+    networks:
+      app:
+        ipv4_address: 172.29.0.2
+  web:
+    environment:
+      SITE_ADDRESS: https://localhost:19443
+    ports: !override
+      - "127.0.0.1:19443:19443"
+    networks:
+      app:
+        ipv4_address: 172.29.0.3
+      turn:
+        ipv4_address: 192.0.2.4
+  chromium:
+    profiles: [test]
+    image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    networks: [turn]
+    working_dir: /tests
+    shm_size: 1g
+    environment:
+      MINICALL_TEST_PORT: "19443"
+      MINICALL_TEST_BRIDGE: "1"
+    volumes:
+      - ./tests:/tests:ro
+      - ./web/src:/web/src:ro
+      - ./web/package.json:/web/package.json:ro
+    entrypoint: [node, node_modules/@playwright/test/cli.js, test, --output=/tmp/minicall]
+  coturn:
+    environment:
+      TURN_MAPPING: 192.0.2.3
+    ports: !override []
+    networks:
+      turn:
+        ipv4_address: 192.0.2.3
+
+networks:
+  app:
+    ipam:
+      config: !override
+        - subnet: 172.29.0.0/29
+  turn:
+    internal: true
+    ipam:
+      config: !override
+        - subnet: 192.0.2.0/29

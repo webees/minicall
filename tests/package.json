@@ -6,9 +6,10 @@
   "type": "commonjs",
   "scripts": {
     "test:unit": "node --test unit/*.test.mjs",
+    "test:session": "MINICALL_PREVIEW=1 playwright test session.spec.js",
     "test:ui": "MINICALL_PREVIEW=1 playwright test phone.spec.js --grep \"language follows|diagnostic bundle|interface text|list titles|dial buttons\"",
     "test:inbox": "playwright test inbox.spec.js",
-    "test": "npm run test:unit && playwright test call.spec.js && sleep 61 && playwright test phone.spec.js && sleep 30 && playwright test audio.spec.js"
+    "test": "npm run test:unit && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0"

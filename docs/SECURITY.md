@@ -23,7 +23,7 @@ Signaling reveals metadata such as addresses, timing, public keys and routing in
 
 | Scope | Limit |
 | --- | --- |
-| Rooms | Two participants, one hosted room per address, 20 rooms globally |
+| Rooms | Two participants, one hosted room per address, 20 rooms globally. A new invitation can replace only an empty waiting invitation at the same address. Ringing, negotiating and active calls stay in place. |
 | Rate | 10 creates and 30 joins per IP per minute, 20 creates globally per minute |
 | Wrong invitation credentials | Five in a rolling 24 hours lead to a 24-hour ban. A missing room does not count. A wrong secret leaves the room intact. |
 | WebSocket | 256 connections, four per IP, 40 slots reserved from pending authentication, three seconds for initial authentication, 32 KiB messages |

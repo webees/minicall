@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
@@ -14,6 +15,9 @@ function routePages(server) {
 export default defineConfig({
   plugins: [vue(), {
     name: "minicall-pages",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "LICENSE", source: readFileSync(new URL("../LICENSE", import.meta.url)) });
+    },
     configureServer: routePages,
     configurePreviewServer: routePages
   }, {

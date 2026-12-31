@@ -16,4 +16,5 @@
 - [架构决策](ADR.zh-CN.md) — 了解各项设计的原因与取舍。
 - [贡献指南](CONTRIBUTING.zh-CN.md) — 搭建开发环境、运行测试和提交变更。
 - [行为准则](CODE_OF_CONDUCT.zh-CN.md) — 了解协作约定和反馈渠道。
+- [质量门槛](QUALITY.zh-CN.md) — 复核十项指标和验收证据。
 - [发布验收](RELEASE_CHECKLIST.zh-CN.md) — 核对分发权限、兼容性和部署准备情况。

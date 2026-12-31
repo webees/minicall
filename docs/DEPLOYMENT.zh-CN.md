@@ -2,13 +2,13 @@
 
 [English](DEPLOYMENT.md) · [简体中文](DEPLOYMENT.zh-CN.md) · [文档索引](README.zh-CN.md)
 
-使用单台主机，先按[快速开始](../README.zh-CN.md)初始化。脚本独占创建缺失文件，使用私有权限，不轮换已有密钥。`.env`、`.secrets` 和 Caddy 数据卷不得加入版本控制。请用密码管理器生成并保存独立、随机的诊断收件密码。
+使用独立主机。在项目根目录运行 `python3 deploy/diagnostic-auth.py --init`。脚本只会补齐缺少的文件，重复运行会保留已有设置和密钥。不要将 `.env`、`.secrets` 或 Caddy 数据卷加入版本控制。请用密码管理器生成并保存独立随机的诊断收件密码，长度上限为 128 个 Unicode 码点。
 
 ## 启动前
 
 从旧版升级时，Compose 服务名已从 `frontend`、`backend` 改为 `web`、`api`。先用旧配置确认没有活跃房间并停止旧服务，再用新配置启动，以免端口冲突。保留原证书卷。同步更新自定义代理、监控和部署命令。旧版 `MINICALL_FRONTEND_IMAGE` 和 `MINICALL_BACKEND_IMAGE` 设置仍可读取，旧镜像内的代理地址也需要匹配新服务名，请重新构建。
 
-后端与 coturn 使用 UID/GID 65532。Compose 按路径挂载本机密钥文件。Linux 上由 root 运行 Docker 时，初始化后让该 UID 可读。无 root 模式需使用对应的映射 UID。保持父目录私有。OrbStack 的文件共享机制可能不同。
+后端和 coturn 使用 UID/GID `65532:65532`。Compose 按路径挂载密钥文件，父目录应保持私有。初始化后、首次启动容器前，使用普通 root 模式 Docker 的 Linux 主机执行以下命令。Rootless Docker 请改用映射后的宿主机 ID。OrbStack 共享文件的权限处理方式可能不同。
 
 ```sh
 sudo chown 65532:65532 .secrets/turn_secret .secrets/diagnostic_auth

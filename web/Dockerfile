@@ -1,10 +1,11 @@
 FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
-WORKDIR /app
-COPY package.json package-lock.json ./
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY app.html vite.config.js ./
-COPY src ./src
-COPY public ./public
+COPY LICENSE /app/LICENSE
+COPY web/app.html web/vite.config.js ./
+COPY web/src ./src
+COPY web/public ./public
 ARG VITE_ENABLE_TEST_HOOKS=0
 ENV VITE_ENABLE_TEST_HOOKS=$VITE_ENABLE_TEST_HOOKS
 RUN npm run build
@@ -16,8 +17,8 @@ RUN addgroup -S -g 10001 caddy \
     && setcap -r /usr/bin/caddy \
     && mkdir -p /data/caddy /config/caddy \
     && chown -R 10001:10001 /data /config
-COPY common.caddy /etc/caddy/
-COPY ${CADDYFILE} /etc/caddy/Caddyfile
-COPY --from=build /app/dist /srv
+COPY web/common.caddy /etc/caddy/
+COPY web/${CADDYFILE} /etc/caddy/Caddyfile
+COPY --from=build /app/web/dist /srv
 EXPOSE 80 443 9443
 USER 10001:10001

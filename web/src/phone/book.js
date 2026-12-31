@@ -1,13 +1,19 @@
 import { locale } from "../shared/i18n.js";
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { generateDevice } from "./device.js";
 
 export const me = shallowRef(null);
 export const contacts = ref([]);
 export const calls = ref([]);
-export const nameOf = person => contacts.value.find(item => item.number === person?.number &&
-  (!item.fingerprint || !person.fingerprint || item.fingerprint === person.fingerprint))?.name;
-export const knownFingerprint = number => contacts.value.find(item => item.number === number)?.fingerprint ||
+const byNumber = computed(() => new Map(contacts.value.map(item => [item.number, item])));
+
+export function nameOf(person) {
+  const contact = byNumber.value.get(person?.number);
+  if (contact?.fingerprint && person.fingerprint && contact.fingerprint !== person.fingerprint) return;
+  return contact?.name;
+}
+
+export const knownFingerprint = number => byNumber.value.get(number)?.fingerprint ||
   calls.value.find(item => item.number === number && item.verified && item.fingerprint)?.fingerprint;
 const stores = ["identity", "contacts", "calls", "settings"];
 let db, channel;
@@ -88,7 +94,7 @@ export function saveContact({ number, fingerprint, name }, edit) {
 }
 
 export async function bindContact({ number, fingerprint }) {
-  if (!contacts.value.some(item => item.number === number && !item.fingerprint)) return;
+  if (byNumber.value.get(number)?.fingerprint !== "") return;
   await change("contacts", (store, tx) => {
     const query = store.index("number").get(number);
     query.onsuccess = () => {

@@ -5,10 +5,20 @@ const host = `localhost:${process.env.MINICALL_TEST_PORT || 9443}`;
 const browser = await webkit.launch({ executablePath: process.env.PLAYWRIGHT_WEBKIT_EXECUTABLE_PATH });
 const tap = (page, name) => page.getByRole("button", { name, exact: true }).tap();
 const foreign = new Set();
+let summary;
 async function create() {
   const page = await browser.newPage({ locale: "zh-CN", ignoreHTTPSErrors: true, isMobile: true, hasTouch: true,
     permissions: ["microphone"], viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(12000);
+  await page.addInitScript(() => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.localTracks = [];
+    navigator.mediaDevices.getUserMedia = async options => {
+      const stream = await capture(options);
+      window.localTracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+  });
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.protocol.startsWith("http") && url.host !== host) foreign.add(url.host);
@@ -23,16 +33,21 @@ try {
     await caller.setViewportSize({ width, height });
     await caller.touchscreen.tap(8, 60);
     await caller.touchscreen.tap(8, 60);
-    const dimensions = await caller.evaluate(() => [document.body.scrollWidth, document.body.scrollHeight,
-      visualViewport.scale, [...document.querySelectorAll("button")].every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44)]);
-    assert.deepEqual(dimensions, [width, height, 1, true]);
+    const dimensions = await caller.evaluate(() => [document.body.scrollWidth, document.body.scrollHeight, visualViewport.scale]);
+    assert.deepEqual(dimensions, [width, height, 1]);
+    const buttons = caller.locator("button:visible");
+    assert.ok(await buttons.count() > 0);
+    assert.ok(await buttons.evaluateAll(items => items.every(item => item.offsetWidth >= 44 && item.offsetHeight >= 44)));
   }
   await tap(caller, "拨打号码");
   await caller.getByLabel("号码", { exact: true }).fill(await guest.locator(".number").innerText());
   await tap(caller, "呼叫");
   await tap(guest, "接听");
+  const decryptedFrames = [];
   for (const page of [caller, guest]) {
     await page.waitForFunction(() => window.__mimiimDebug?.getState().decryptedFrames > 2);
+    decryptedFrames.push(await page.evaluate(() => window.__mimiimDebug.getState().decryptedFrames));
+    assert.deepEqual(await page.evaluate(() => window.localTracks.map(track => track.readyState)), ["live"]);
     await expect(page.locator(".toast")).toHaveText("端到端加密已建立");
     await expect(page.locator("audio")).toHaveJSProperty("paused", false);
     assert.equal(await page.evaluate(() => document.body.scrollWidth === innerWidth && document.body.scrollHeight <= innerHeight), true);
@@ -44,18 +59,47 @@ try {
   await caller.locator("audio").evaluate(audio => {
     window.AudioContext = class extends AudioContext {
       constructor(...args) { super(...args); window.output = this; }
+      createMediaStreamSource(stream) {
+        const source = super.createMediaStreamSource(stream);
+        const connect = source.connect.bind(source);
+        source.connect = (target, ...args) => {
+          const output = connect(target, ...args);
+          if (target === this.destination) window.outputConnected = true;
+          return output;
+        };
+        return source;
+      }
     };
     audio.dispatchEvent(new Event("error"));
   });
   await caller.waitForFunction(() => window.output?.state === "running");
   await expect(caller.locator("audio")).toHaveJSProperty("muted", true);
+  const outputConnected = await caller.evaluate(() => window.outputConnected);
+  assert.equal(outputConnected, true);
+  const enabled = () => caller.evaluate(() => window.localTracks[0].enabled);
+  const senderEnabled = [await enabled()];
   await tap(caller, "静音");
   await guest.waitForSelector(".mute-mark");
+  senderEnabled.push(await enabled());
+  await tap(caller, "取消静音");
+  await expect(guest.locator(".mute-mark")).toHaveCount(0);
+  senderEnabled.push(await enabled());
+  assert.deepEqual(senderEnabled, [true, false, true]);
   await tap(guest, "结束");
-  await caller.waitForSelector(".dial");
+  const releasedTracks = [];
+  let dialPages = 0;
+  for (const page of [caller, guest]) {
+    await expect(page.locator(".dial")).toBeVisible();
+    dialPages += await page.locator(".dial:visible").count();
+    const states = await page.evaluate(() => window.localTracks.map(track => track.readyState));
+    assert.deepEqual(states, ["ended"]);
+    releasedTracks.push(states.length);
+  }
+  assert.equal(dialPages, 2);
   await caller.waitForFunction(() => window.output.state === "closed");
   assert.equal(foreign.size, 0);
-  console.log("WebKit mobile layout, touch, encrypted audio, mute and hangup passed");
+  summary = { browser: browser.browserType().name(), decryptedFrames, senderEnabled, releasedTracks, dialPages, outputConnected };
 } finally {
   await browser.close();
 }
+console.log(JSON.stringify(summary));

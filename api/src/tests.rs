@@ -116,11 +116,16 @@ fn direct_calls_require_recipient_consent_and_expire() {
     }
     let now = Instant::now();
     let call = core.dial(&cfg, ip, &caller, callee.clone(), now).unwrap();
+    assert!(matches!(
+        core.create_room(&cfg, ip, 3, tx(), &hash("invite"), now),
+        Err(ServerMsg::RoomFull)
+    ));
     let other_ip = "192.0.2.10".parse().unwrap();
     assert_eq!(
         core.dial(&cfg, other_ip, &callee, caller.clone(), now),
         Err("busy")
     );
+    assert!(!core.ips.contains_key(&other_ip));
     core.answer(&cfg, &call, &caller);
     assert!(core.rooms[&call].guest.is_none());
     assert_eq!(core.rooms[&call].turn_expires, 0);
@@ -135,6 +140,10 @@ fn direct_calls_require_recipient_consent_and_expire() {
         )
         .is_err());
     core.answer(&cfg, &call, &callee);
+    assert!(matches!(
+        core.create_room(&cfg, ip, 3, tx(), &hash("invite"), now),
+        Err(ServerMsg::RoomFull)
+    ));
     assert!(core.rooms[&call].turn_expires > unix_seconds());
     core.hangup(&call, "ended");
     assert_eq!(
@@ -371,7 +380,7 @@ fn turn_credentials_are_scoped_by_role_and_room() {
 }
 
 #[test]
-fn one_hosted_room_per_ip_replaces_old_room() {
+fn one_hosted_room_per_ip_replaces_waiting_room() {
     let cfg = cfg();
     let mut core = core();
     let ip: IpAddr = "10.0.0.1".parse().unwrap();
@@ -386,6 +395,41 @@ fn one_hosted_room_per_ip_replaces_old_room() {
     assert_ne!(first, second);
     assert!(!core.rooms.contains_key(&first));
     assert!(core.rooms.contains_key(&second));
+}
+
+#[test]
+fn occupied_room_survives_shared_ip_creation_without_spending_a_create_slot() {
+    let mut cfg = cfg();
+    cfg.max_rooms = 1;
+    cfg.max_creates_per_minute = 2;
+    cfg.max_global_creates_per_minute = 2;
+    let mut core = core();
+    let now = Instant::now();
+    let ip = "192.0.2.1".parse().unwrap();
+    let secret = hash("invite");
+    let (host_tx, _host_rx) = mpsc::channel(PEER_QUEUE_CAPACITY);
+    let (guest_tx, mut guest_rx) = mpsc::channel(PEER_QUEUE_CAPACITY);
+    let room = core
+        .create_room(&cfg, ip, 1, host_tx, &secret, now)
+        .unwrap();
+    let guest = Peer {
+        id: 2,
+        tx: guest_tx,
+    };
+    core.join_room(&cfg, ip, guest, &room, &secret, now)
+        .unwrap();
+    assert!(matches!(
+        core.create_room(&cfg, ip, 3, tx(), &secret, now),
+        Err(ServerMsg::RoomFull)
+    ));
+    core.relay_mute(&room, 1, true);
+    assert!(matches!(
+        guest_rx.try_recv(),
+        Ok(ServerMsg::Mute { muted: true })
+    ));
+    core.guest_left(&room, 2);
+    core.create_room(&cfg, ip, 3, tx(), &secret, now)
+        .expect("a waiting room can be reused at capacity");
 }
 
 #[test]
@@ -418,18 +462,11 @@ fn wrong_secret_does_not_destroy_room_and_correct_secret_can_join() {
     let room = core
         .create_room(&cfg, host, 1, host_tx, &h, now)
         .expect("room");
-    core.join_room(&cfg, guest, Peer { id: 2, tx: tx() }, &room, &h, now)
-        .expect("valid join");
-    assert!(core.rooms[&room].guest.is_some());
-    let (next_tx, _next_rx) = mpsc::channel(4);
-    let next_room = core
-        .create_room(&cfg, host, 3, next_tx, &h, now)
-        .expect("replacement room");
     let err = core.join_room(
         &cfg,
         guest,
-        Peer { id: 4, tx: tx() },
-        &next_room,
+        Peer { id: 2, tx: tx() },
+        &room,
         &hash("bad"),
         now,
     );
@@ -437,15 +474,15 @@ fn wrong_secret_does_not_destroy_room_and_correct_secret_can_join() {
         err,
         Err(JoinError::BadCredentials { banned: false })
     ));
-    assert!(core.rooms.contains_key(&next_room));
+    assert!(core.rooms.contains_key(&room));
     let guest_ice = core
-        .join_room(&cfg, guest, Peer { id: 5, tx: tx() }, &next_room, &h, now)
+        .join_room(&cfg, guest, Peer { id: 3, tx: tx() }, &room, &h, now)
         .expect("correct secret still joins");
     assert!(guest_ice[1]
         .username
         .as_deref()
         .is_some_and(|name| name.ends_with(":guest")));
-    assert!(core.rooms[&next_room].guest.is_some());
+    assert!(core.rooms[&room].guest.is_some());
 }
 
 #[test]

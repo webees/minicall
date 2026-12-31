@@ -13,6 +13,8 @@ Use this checklist for each candidate. Record the revision, tool versions, opera
 
 ## Functional acceptance
 
+- [ ] Run the [ten quality gates](QUALITY.md) on the same extracted source. Record the revision, archive SHA-256, environment and any failures. Separately verify two-way calls, echo and interruption recovery on two real phones.
+
 - [ ] On two fresh profiles test calling, rejection, cancellation, busy and offline handling. Confirm first-use pinning, a fingerprint conflict, contact deletion and the 200-record bound. Verify only one tab receives calls.
 - [ ] Test invitation joining, a third participant being refused, expired links and wrong credentials. Verify consent before number exchange. Confirm session cleanup and a second call.
 - [ ] Test microphone denial, cancellation, automatic audio recovery, remote mute, network interruption, reconnection and a call lasting longer than the TURN credential lifetime. Confirm authenticated encrypted media for direct and relay paths.

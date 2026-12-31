@@ -7,6 +7,7 @@ export const signalingUrl = location.origin.replace(/^http/, "ws") + "/ws";
 export function usePhoneLine({ phase, showNotice, onPause, onClose, onMessage }) {
   const line = ref("connecting");
   let phone, retry, unlock, pending;
+  let locksAvailable = !!navigator.locks;
   let retryCount = 0;
   let suspended = false;
 
@@ -25,20 +26,31 @@ export function usePhoneLine({ phase, showNotice, onPause, onClose, onMessage })
     unlock = null;
   }
 
-  function resume() {
+  async function resume() {
     suspended = false;
     if (!me.value || unlock || pending) return;
-    if (!navigator.locks) {
-      line.value = "offline";
-      return showNotice("浏览器不支持多标签协调，仅支持匿名邀请");
-    }
+    if (!locksAvailable) return offline();
     line.value = "connecting";
     const wait = setTimeout(() => { if (!unlock && !suspended) line.value = "secondary"; }, 300);
-    pending = navigator.locks.request("mimiim-phone", async () => {
+    pending = true;
+    try {
+      await navigator.locks.request("mimiim-phone", async () => {
+        if (suspended) return;
+        await new Promise(resolve => { unlock = resolve; connect(); });
+      });
+    } catch {
+      locksAvailable = false;
+      return offline();
+    } finally {
       clearTimeout(wait);
-      if (suspended) return;
-      await new Promise(resolve => { unlock = resolve; connect(); });
-    }).finally(() => { pending = null; if (!suspended) resume(); });
+      pending = false;
+    }
+    if (!suspended) resume();
+  }
+
+  function offline() {
+    line.value = "offline";
+    if (!suspended) showNotice("浏览器不支持多标签协调，仅支持匿名邀请");
   }
 
   function connect() {
@@ -82,5 +94,5 @@ export function usePhoneLine({ phase, showNotice, onPause, onClose, onMessage })
     };
   }
 
-  return { line, get socket() { return phone; }, connect, disconnect, pause, resume };
+  return { line, get socket() { return phone; }, get locksAvailable() { return locksAvailable; }, connect, disconnect, pause, resume };
 }

@@ -3,6 +3,24 @@ const { test, expect } = require("@playwright/test");
 const passcode = process.env.DIAGNOSTIC_TEST_PASS;
 const options = { locale: "zh-CN", ignoreHTTPSErrors: true, viewport: { width: 360, height: 740 }, isMobile: true, permissions: ["microphone"] };
 
+test("diagnostic inbox counts Unicode code points without truncation", async ({ page }) => {
+  await page.goto("/debug");
+  await page.getByText("诊断分析").click();
+  const field = page.getByLabel("诊断密码");
+  const confirm = page.getByRole("button", { name: "确认", exact: true });
+  const boundary = "📞".repeat(128);
+  await expect(confirm).toBeDisabled();
+  await field.fill(boundary);
+  await expect(field).toHaveValue(boundary);
+  await expect(confirm).toBeEnabled();
+  await field.fill(boundary + "a");
+  await expect(field).toHaveValue(boundary + "a");
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByRole("status")).toContainText("128");
+  await field.fill("a");
+  await expect(confirm).toBeEnabled();
+});
+
 test("guided diagnosis includes a timed encrypted call without manual dialing", async ({ browser, baseURL }) => {
   test.skip(!passcode, "Requires local DIAGNOSTIC_TEST_PASS");
   test.setTimeout(90000);

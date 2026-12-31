@@ -1,19 +1,5 @@
 const { test, expect } = require("@playwright/test");
 
-let windowStart;
-test.beforeEach(async ({}, info) => {
-  if (!windowStart) {
-    windowStart = Date.now();
-    return;
-  }
-  if (!info.tags.includes("@next-window")) return;
-  const remaining = 61000 - (Date.now() - windowStart);
-  if (remaining > 0) {
-    info.setTimeout(info.timeout + remaining);
-    await new Promise(resolve => setTimeout(resolve, remaining));
-  }
-});
-
 function attachDebug(page, name) {
   page.on("console", (message) => {
     if (message.type() === "error") {
@@ -501,22 +487,16 @@ test("a stale microphone permission result is stopped after the call ends", asyn
   await host.getByRole("button", { name: "结束" }).click();
   await expect(guest.getByRole("button", { name: "邀请通话" })).toBeVisible();
   await expect
-    .poll(
-      () =>
-        guest.evaluate(() =>
-          window.__delayedMicStream
-            .getTracks()
-            .every((track) => track.readyState === "ended")
-        ),
-      { timeout: 5000 }
-    )
-    .toBe(true);
+    .poll(() => guest.evaluate(() =>
+      window.__delayedMicStream.getAudioTracks().map(track => track.readyState)
+    ), { timeout: 5000 })
+    .toEqual(["ended"]);
 
   await hostContext.close();
   await guestContext.close();
 });
 
-test("a stale link returns to create without entering", { tag: "@next-window" }, async ({ browser }) => {
+test("a stale link returns to create without entering", async ({ browser }) => {
   const hostContext = await contextWithMic(browser);
   const guestContext = await contextWithMic(browser);
   const host = await hostContext.newPage();
@@ -755,7 +735,7 @@ test("forced TURN relay still establishes E2EE", async ({ browser }) => {
     guestStats?.pair?.remoteType
   ];
   console.log("relay candidate types", candidateTypes);
-  expect(candidateTypes).toContain("relay");
+  expect(candidateTypes).toEqual(["relay", "relay", "relay", "relay"]);
 
   await hostContext.close();
   await guestContext.close();

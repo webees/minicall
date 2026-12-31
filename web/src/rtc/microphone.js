@@ -22,6 +22,9 @@ export function reserveMicrophone(isCurrent) {
       if (!lock || !isCurrent()) return resolve(null);
       return new Promise(release => resolve(release));
     }).catch(reject);
+  }).catch(error => {
+    if (error.name === "SecurityError" || error.name === "NotSupportedError") return () => {};
+    throw error;
   });
 }
 

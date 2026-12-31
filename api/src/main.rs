@@ -1220,7 +1220,7 @@ async fn phone(mut socket: WebSocket, app: App, ip: IpAddr, guard: &mut Connecti
             let mut core = app.core.lock().await;
             let active = core.devices[&number].call.clone();
             match (msg, active) {
-                (ClientMsg::Dial { to }, None) => {
+                (ClientMsg::Dial { to }, _) => {
                     match core.dial(&app.cfg, ip, &number, to, Instant::now()) {
                         Ok(call) => {
                             let state = app.core.clone();
@@ -1291,6 +1291,10 @@ impl Core {
         to: String,
         now: Instant,
     ) -> Result<String, &'static str> {
+        let caller = &self.devices[from];
+        if caller.call.is_some() {
+            return Err("busy");
+        }
         if from == to || to.len() != 16 || !to.bytes().all(|byte| ROOM_ALPHABET.contains(&byte)) {
             return Err("offline");
         }
@@ -1304,12 +1308,8 @@ impl Core {
         {
             return Err("limited");
         }
-        let caller = &self.devices[from];
         let callee = self.devices.get(&to).ok_or("offline")?;
-        if state.hosted_room.is_some()
-            || caller.call.is_some()
-            || callee.call.is_some()
-            || self.rooms.len() >= cfg.max_rooms
+        if state.hosted_room.is_some() || callee.call.is_some() || self.rooms.len() >= cfg.max_rooms
         {
             return Err("busy");
         }
@@ -1440,26 +1440,30 @@ impl Core {
             self.metrics.rate_limited.fetch_add(1, Ordering::Relaxed);
             return Err(ServerMsg::RateLimited);
         }
-        let old_room = {
-            let state = self.ips.entry(ip).or_default();
-            state.prune(now, cfg);
-            if state.is_banned(now) {
-                self.metrics
-                    .banned_rejections
-                    .fetch_add(1, Ordering::Relaxed);
-                return Err(ServerMsg::Banned);
-            }
-            if state.creates.len() >= cfg.max_creates_per_minute {
-                self.metrics.rate_limited.fetch_add(1, Ordering::Relaxed);
-                return Err(ServerMsg::RateLimited);
-            }
-            state.hosted_room.clone()
-        };
-
-        let replacing = old_room
+        let state = self.ips.entry(ip).or_default();
+        state.prune(now, cfg);
+        if state.is_banned(now) {
+            self.metrics
+                .banned_rejections
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(ServerMsg::Banned);
+        }
+        if state.creates.len() >= cfg.max_creates_per_minute {
+            self.metrics.rate_limited.fetch_add(1, Ordering::Relaxed);
+            return Err(ServerMsg::RateLimited);
+        }
+        if let Some((id, room)) = state
+            .hosted_room
             .as_ref()
-            .is_some_and(|room| self.rooms.contains_key(room));
-        if self.rooms.len() >= cfg.max_rooms && !replacing {
+            .and_then(|id| self.rooms.get_key_value(id))
+        {
+            if room.guest.is_some() || self.direct.contains_key(id) {
+                self.metrics
+                    .room_full_rejections
+                    .fetch_add(1, Ordering::Relaxed);
+                return Err(ServerMsg::RoomFull);
+            }
+        } else if self.rooms.len() >= cfg.max_rooms {
             self.metrics
                 .server_full_rejections
                 .fetch_add(1, Ordering::Relaxed);
@@ -1480,20 +1484,11 @@ impl Core {
                 break candidate;
             }
         };
-        if let Some(old) = old_room {
-            if self.direct.contains_key(&old) {
-                return Err(ServerMsg::RoomFull);
-            }
-            if self.rooms.contains_key(&old) {
-                self.dissolve_room(&old);
-            } else if let Some(state) = self.ips.get_mut(&ip) {
-                state.hosted_room = None;
-            }
-        }
-        let state = self.ips.get_mut(&ip).expect("ip state");
         state.creates.push_back(now);
         self.global_creates.push_back(now);
-        let verifier = verifier(h);
+        if let Some(old) = state.hosted_room.replace(room_id.clone()) {
+            self.dissolve_room(&old);
+        }
         self.rooms.insert(
             room_id.clone(),
             Room {
@@ -1502,12 +1497,9 @@ impl Core {
                 host_tx,
                 guest: None,
                 turn_expires: 0,
-                verifier,
+                verifier: verifier(h),
             },
         );
-        if let Some(state) = self.ips.get_mut(&ip) {
-            state.hosted_room = Some(room_id.clone());
-        }
         self.metrics.rooms_created.fetch_add(1, Ordering::Relaxed);
         Ok(room_id)
     }

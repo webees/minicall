@@ -1,0 +1,6 @@
+**
+!LICENSE
+!api/Cargo.toml
+!api/Cargo.lock
+!api/src/**/*.rs
+api/src/tests.rs
