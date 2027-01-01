@@ -7,12 +7,13 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 MINIMUM = {
-    "ui": {"phone": 9},
+    "ui": {"phone": 10},
     "session": {"session": 12},
-    "full": {"phone": 18, "session": 12, "call": 17, "audio": 14, "inbox": 3},
+    "full": {"phone": 20, "session": 12, "call": 17, "audio": 14, "inbox": 3},
 }
 
 
@@ -35,7 +36,7 @@ def check_units(suite, output):
         names = [name for _, name in records]
         require(not any(re.search(r"(?:^|\s)#\s*(?:skip|todo)\b", name, re.I) for name in names), "node: skipped or TODO record")
     else:
-        minimum, prefix, record = 15, "Ran ", r"^test\w* \([^)\n]+\)"
+        minimum, prefix, record = 16, "Ran ", r"^test\w* \([^)\n]+\)"
         summary = r"^Ran (\d+) tests in [\d.]+s\s+OK\s*\Z"
         names = re.findall(rf"({record})(?:\n[^\n]+)? \.\.\. ok$", output, re.M)
     passed = len(names)
@@ -70,7 +71,29 @@ class EntryPage(HTMLParser):
             self.inert -= 1
 
 
-def check_assets(root):
+def check_compression(root, initial):
+    files = [root / "app.html", *sorted(root.glob("assets/*.js")), *sorted(root.glob("assets/*.css"))]
+    for path in files:
+        for suffix in (".br", ".gz"):
+            packed = Path(str(path) + suffix)
+            require(packed.is_file() and not packed.is_symlink(), f"Missing compressed asset: {packed.name}")
+    decoder = """
+        const {readFileSync: read} = require('node:fs');
+        const {brotliDecompressSync, gunzipSync} = require('node:zlib');
+        for (const path of process.argv.slice(1)) {
+            const data = read(path);
+            if (!data.equals(brotliDecompressSync(read(path + '.br'))) ||
+                !data.equals(gunzipSync(read(path + '.gz')))) process.exit(1);
+        }
+    """
+    result = subprocess.run(["node", "-e", decoder, *files], capture_output=True)
+    require(result.returncode == 0, "Compressed resources differ from release files")
+    size = sum(Path(str(path) + ".br").stat().st_size for path in initial)
+    require(size <= 54 * 1024, f"{root.name}: Brotli payload exceeds 54 KiB ({size} bytes)")
+    print(f"{root.name}: {size} initial Brotli bytes")
+
+
+def check_assets(root, *, compressed=False):
     page = EntryPage()
     page.feed((root / "app.html").read_text(encoding="utf-8"))
     page.close()
@@ -89,7 +112,13 @@ def check_assets(root):
     for name in required:
         path = root / name
         require(path.is_file() and not path.is_symlink() and path.read_bytes().strip(), f"Missing or empty {name}")
-    print(f"{root.name}: {len(scripts)} release scripts checked")
+    initial = [root / "app.html", *(root / url[1:] for url in page.entries + page.styles)]
+    size = sum(path.stat().st_size for path in initial)
+    require(size <= 150 * 1024, f"{root.name}: initial assets exceed 150 KiB ({size} bytes)")
+    if compressed:
+        require(len(page.styles) == 1, "Expected a single initial stylesheet")
+        check_compression(root, initial)
+    print(f"{root.name}: {len(scripts)} release scripts checked, {size} initial bytes")
     return len(scripts)
 
 

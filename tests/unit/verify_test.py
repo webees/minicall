@@ -14,9 +14,9 @@ class VerificationTest(unittest.TestCase):
     def test_every_measurement_can_block_a_pass(self):
         self.assertEqual(len(verify.GATES), 10)
         complete = dict(files=len(dict(verify.source.sources())), identicalPackages=2, unchanged=1, fmt=1, clippy=1, rust=32,
-                        node=10, python=15, compose=3, health=1, https=1, webScripts=1, imageScripts=1,
-                        licenses=4, preview=9, phone=18, session=12, repeatedSessions=36, call=17,
-                        cleanStart=1, chromiumRooms=1, roomsReleased=2, audio=14, inbox=3, chromium=64, webkitMinFrames=3,
+                        node=10, python=16, compose=3, health=1, https=1, webScripts=1, imageScripts=1,
+                        licenses=4, preview=10, phone=20, session=12, repeatedSessions=36, call=17,
+                        cleanStart=1, chromiumRooms=1, roomsReleased=2, audio=14, inbox=3, chromium=66, webkitMinFrames=3,
                         teardown=1)
         self.assertEqual(set(complete), {key for gate in verify.GATES.values() for key in gate})
         self.assertEqual(sum(verify.scores(complete).values()), 100)
@@ -26,7 +26,7 @@ class VerificationTest(unittest.TestCase):
                     "phone", "session", "repeatedSessions", "call", "audio", "inbox"):
             with self.subTest(excess=key):
                 self.assertLess(sum(verify.scores({**complete, key: complete[key] + 1}).values()), 100)
-        expanded = {**complete, "session": 13, "repeatedSessions": 39, "chromium": 65,
+        expanded = {**complete, "session": 13, "repeatedSessions": 39, "chromium": 67,
                     "chromiumRooms": 29, "roomsReleased": 30}
         self.assertEqual(sum(verify.scores(expanded).values()), 100)
         for key, minimum in complete.items():

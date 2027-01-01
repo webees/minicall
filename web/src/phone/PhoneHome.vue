@@ -11,12 +11,18 @@ const emit = defineEmits(["dial", "invite", "notice"]);
 const tabs = ["最近通话", "联系人", "拨号"];
 const tab = ref(2), panel = ref(""), selected = ref(null), search = ref("");
 const input = ref(""), name = ref(""), swiped = ref(null);
-const visible = computed(() => tab.value === 0 ? calls.value : contacts.value.filter(item =>
-  item.name.toLowerCase().includes(search.value.trim().toLowerCase()) || item.number.includes(normalize(search.value))));
+const visible = computed(() => {
+  if (!tab.value) return calls.value;
+  const query = search.value.trim().toLowerCase();
+  if (!query) return contacts.value;
+  const number = normalize(search.value);
+  return contacts.value.filter(item => item.name.toLowerCase().includes(query) || item.number.includes(number));
+});
 const state = computed(() => ({ secondary: "其他标签页接听", connecting: "连接中", offline: "离线" })[props.line]);
-const label = item => nameOf(item) || group(item.number) || t("匿名通话");
-const calendar = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const stamp = calendar.format;
+const label = item => item.name || nameOf(item) || group(item.number) || t("匿名通话");
+const stamp = computed(() => new Intl.DateTimeFormat(locale, {
+  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
+}).format);
 const directionOf = item => t(item.outgoing ? "呼出" : "呼入");
 let start;
 function swipe(event, item) {
@@ -139,7 +145,7 @@ function reset(all) {
       </header>
       <input v-if="tab" v-model="search" type="search" :placeholder="t('搜索')" :aria-label="t('搜索')"/>
       <p v-if="!visible.length" class="empty">{{ t(!tab ? '暂无通话记录' : search ? '无搜索结果' : '暂无联系人') }}</p>
-      <div v-for="item in visible" :key="item.id || item.number" class="row" @touchstart.passive="start = $event.touches[0]" @touchend.passive="swipe($event, item)">
+      <div v-for="item in visible" :key="item.id || item.number" v-memo="[item, tab, swiped === item.id, label(item)]" class="row" @touchstart.passive="start = $event.touches[0]" @touchend.passive="swipe($event, item)">
         <button class="summary" @click="open(tab ? '编辑备注' : '通话详情', item)">
           <Avatar :seed="item.fingerprint || item.number"/><span><b :class="{red: !tab && !item.outgoing && item.result !== '已接通'}">{{ label(item) }}</b>
           <small v-if="tab">{{ group(item.number) }}</small>

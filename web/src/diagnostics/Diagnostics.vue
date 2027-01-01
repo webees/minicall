@@ -1,9 +1,10 @@
 <script setup>
-import { t } from "../shared/i18n.js";
+import { t } from "./i18n.js";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { audioConstraints, reserveMicrophone } from "../rtc/microphone.js";
 import { db, recentCall } from "./callStats.js";
-import { audioDevices, contextInfo, environment, identifySystem, network, settings, systemHints } from "./environment.js";
+import { audioDevices, contextInfo, environment, identifySystem, network, systemHints } from "./environment.js";
+import { settings } from "./track.js";
 import { loopback, monitor, waitForAudio } from "./audioProbe.js";
 import { canUseE2ee, unpackInvite, usesEncodedStreams } from "../rtc/e2ee.js";
 import ReportInbox from "./ReportInbox.vue";

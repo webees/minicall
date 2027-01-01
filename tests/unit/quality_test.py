@@ -1,4 +1,7 @@
+import gzip
 import io
+from random import Random
+import subprocess
 from copy import deepcopy
 from tempfile import TemporaryDirectory
 import sys
@@ -17,7 +20,7 @@ class QualityTest(unittest.TestCase):
                      "test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"),
             "node": (10, "TAP version 13", "ok {0} - test_{0}",
                      "1..10\n# tests 10\n# suites 0\n# pass 10\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0"),
-            "python": (15, "", "test_{0} (unit.Suite.test_{0}) ... ok", "Ran 15 tests in 0.15s\n\nOK"),
+            "python": (16, "", "test_{0} (unit.Suite.test_{0}) ... ok", "Ran 16 tests in 0.16s\n\nOK"),
         }
         for suite, (count, header, row, summary) in cases.items():
             records = [row.format(index) for index in range(1, count + 1)]
@@ -114,6 +117,10 @@ class QualityTest(unittest.TestCase):
                     quality.check_assets(root)
                 entry.write_bytes(b"start()")
                 quality.check_assets(root)
+                entry.write_bytes(b"a" * (150 * 1024))
+                with self.assertRaises(SystemExit):
+                    quality.check_assets(root)
+                entry.write_bytes(b"start()")
                 page = root / "app.html"
                 markup = page.read_text()
                 for invalid in (f"<!--{markup}-->", markup.replace("module", "text/plain"),
@@ -131,6 +138,37 @@ class QualityTest(unittest.TestCase):
                 (root / "assets" / "lazy.js").write_bytes(b"window.__mimiimDebug")
                 with self.assertRaises(SystemExit):
                     quality.check_assets(root)
+
+    def test_release_checks_the_bytes_served_by_caddy(self):
+        def compress(data):
+            return subprocess.check_output(["node", "-e", "process.stdout.write(require('node:zlib').brotliCompressSync(require('node:fs').readFileSync(0)))"], input=data)
+
+        with TemporaryDirectory() as temporary, redirect_stdout(io.StringIO()):
+            root = Path(temporary)
+            (root / "assets").mkdir()
+            entry = root / "app.html"
+            entry.write_text('<script type="module" src="/assets/app-test.js"></script>'
+                             '<link rel="stylesheet" href="/assets/app-test.css">')
+            script, style = root / "assets/app-test.js", root / "assets/app-test.css"
+            script.write_text("start()")
+            style.write_text("body{color:black}")
+            with self.assertRaises(SystemExit):
+                quality.check_assets(root, compressed=True)
+            for file in (entry, script, style):
+                data = file.read_bytes()
+                Path(str(file) + ".br").write_bytes(compress(data))
+                Path(str(file) + ".gz").write_bytes(gzip.compress(data))
+            quality.check_assets(root, compressed=True)
+            packed = Path(str(style) + ".br")
+            packed.write_bytes(compress(b"body{}"))
+            with self.assertRaises(SystemExit):
+                quality.check_assets(root, compressed=True)
+            data = Random(42).randbytes(58 * 1024)
+            style.write_bytes(data)
+            packed.write_bytes(compress(data))
+            Path(str(style) + ".gz").write_bytes(gzip.compress(data))
+            with self.assertRaisesRegex(SystemExit, "54 KiB"):
+                quality.check_assets(root, compressed=True)
 
     def test_rejects_incomplete_or_unbalanced_counters(self):
         values = {name: 0 for name in ("active_rooms", "active_connections", "pending_auth_connections",

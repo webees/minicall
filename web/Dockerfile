@@ -9,6 +9,13 @@ COPY web/public ./public
 ARG VITE_ENABLE_TEST_HOOKS=0
 ENV VITE_ENABLE_TEST_HOOKS=$VITE_ENABLE_TEST_HOOKS
 RUN npm run build
+RUN node -e '\
+    const fs = require("node:fs"), zlib = require("node:zlib"); \
+    for (const file of ["dist/app.html", ...fs.globSync("dist/assets/*.{js,css}")]) { \
+        const data = fs.readFileSync(file); \
+        fs.writeFileSync(file + ".br", zlib.brotliCompressSync(data)); \
+        fs.writeFileSync(file + ".gz", zlib.gzipSync(data, { level: 9 })); \
+    }'
 
 FROM caddy:2-alpine@sha256:1a81ac3d1a49b2b385a5bfafb8bd39fb40fa1d717461d825ee0d65df91a6e97b
 ARG CADDYFILE=Caddyfile

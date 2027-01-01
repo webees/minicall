@@ -68,6 +68,95 @@ for (const [locale, chinese] of [["zh-TW", true], ["zh-Hans", true], ["en-GB", f
   });
 }
 
+test("dial buttons start without list formatting and reuse a single database snapshot", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.reads = [];
+    window.formats = 0;
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (names, mode, options) {
+      const tx = transaction.call(this, names, mode, options);
+      if (this.name === "mimiim" && tx.mode === "readonly") window.reads.push([...tx.objectStoreNames]);
+      return tx;
+    };
+    const DateFormat = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = class extends DateFormat {
+      constructor(locale, options) {
+        super(locale, options);
+        if (options?.hour && options?.month) window.formats++;
+      }
+    };
+  });
+  await openHome(page);
+  await expect(button(page, "拨打号码")).toBeEnabled();
+  const original = await number(page);
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open("mimiim");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const tx = request.result.transaction(["calls", "contacts"], "readwrite");
+      for (let index = 0; index < 256; index++) {
+        const number = String(index).padStart(16, "0");
+        tx.objectStore("contacts").add({ name: "Person " + String(index).padStart(3, "0"), number, fingerprint: number });
+        if (index < 200) tx.objectStore("calls").add({ start: index + 1, seconds: 0, result: "已取消", number });
+      }
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  await expect(button(page, "拨打号码")).toBeEnabled();
+  expect(await number(page)).toBe(original);
+  expect(await page.evaluate(() => window.reads)).toEqual([["calls", "contacts", "identity"]]);
+  expect(await page.evaluate(() => window.formats)).toBe(0);
+  await tap(page, "联系人");
+  const rows = page.locator(".row");
+  await expect(rows).toHaveCount(256);
+  await expect(rows.first()).toContainText("Person 000");
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last()).toContainText("Person 255");
+  const search = page.getByRole("searchbox");
+  await search.fill(" PeRsOn 042 ");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Person 042");
+  await search.fill("0000 0000-0000 0123");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Person 123");
+  await search.fill("");
+  await expect(rows).toHaveCount(256);
+  await tap(page, "最近通话");
+  await expect(rows).toHaveCount(200);
+  await expect(rows.first()).toContainText("Person 199");
+  expect(await page.evaluate(() => window.formats)).toBe(1);
+});
+
+test("Caddy serves a compact dialer and only caches versioned assets long-term", async ({ page }) => {
+  const responses = [];
+  page.on("response", response => {
+    if (new URL(response.url()).pathname.startsWith("/assets/")) responses.push(response);
+  });
+  const home = await page.goto("/");
+  await expect(button(page, "拨打号码")).toBeVisible();
+  expect(home.status()).toBe(200);
+  expect(home.headers()["cache-control"]).toContain("no-cache");
+  expect(responses.map(response => response.request().resourceType()).sort()).toEqual(["script", "stylesheet"]);
+  for (const response of [home, ...responses]) {
+    expect(response.headers()["content-encoding"]).toBe("br");
+    expect(response.headers().vary.toLowerCase()).toContain("accept-encoding");
+    if (response !== home) expect(response.headers()["cache-control"]).toContain("immutable");
+  }
+  const sizes = await page.evaluate(() => performance.getEntriesByType("navigation")
+    .concat(performance.getEntriesByType("resource").filter(item => new URL(item.name).pathname.startsWith("/assets/")))
+    .map(item => item.encodedBodySize));
+  expect(sizes).toHaveLength(3);
+  expect(Math.min(...sizes)).toBeGreaterThan(0);
+  const stale = await page.evaluate(async () => {
+    const response = await fetch("/assets/app-missing0.js");
+    return [response.status, response.headers.get("cache-control") || ""];
+  });
+  expect(stale[0]).toBe(404);
+  expect(stale[1]).not.toContain("immutable");
+});
+
 test("diagnostic bundle loads on demand and keeps the progress indicator", async ({ page }) => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });

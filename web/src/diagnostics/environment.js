@@ -1,8 +1,5 @@
 import { canUseE2ee, usesEncodedStreams } from "../rtc/e2ee.js";
-
-function safe(read) {
-  try { return read() ?? null; } catch { return null; }
-}
+import { audioFields, audioKind, safe } from "./track.js";
 
 function modelName(value) {
   if (!value || /^(K|Android|Mobile|wv)$/i.test(value)) return null;
@@ -12,16 +9,6 @@ function modelName(value) {
 function codecs(implementation) {
   return safe(() => implementation.getCapabilities("audio").codecs.map(({ mimeType, clockRate, channels }) =>
     [mimeType.replace(/^audio\//i, ""), clockRate, channels].join("/")));
-}
-
-function audioKind(name) {
-  if (/bluetooth|蓝牙|a2dp|hands.free/i.test(name)) return "bluetooth";
-  if (/usb/i.test(name)) return "usb";
-  if (/耳机|headset|headphone/i.test(name)) return "headset";
-  if (/听筒|earpiece/i.test(name)) return "earpiece";
-  if (/内置|built.in|internal/i.test(name)) return "built-in";
-  if (/扬声器|speaker/i.test(name)) return "speaker";
-  return "unknown";
 }
 
 export function network() {
@@ -104,17 +91,6 @@ export async function audioDevices() {
   return {
     inputs: kinds("audioinput"), outputs: kinds("audiooutput")
   };
-}
-
-const audioFields = ["sampleRate", "sampleSize", "channelCount", "latency", "echoCancellation", "noiseSuppression",
-  "autoGainControl", "voiceIsolation", "suppressLocalAudioPlayback"];
-
-export function settings(track) {
-  const actual = safe(() => track.getSettings());
-  const caps = safe(() => track.getCapabilities());
-  const select = source => source && Object.fromEntries(audioFields.map(field => [field, source[field]]));
-  return { ...select(actual), capabilities: select(caps), inputKind: audioKind(track.label),
-    muted: track.muted, enabled: track.enabled, state: track.readyState };
 }
 
 export function contextInfo(context) {

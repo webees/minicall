@@ -1,11 +1,17 @@
 import { locale } from "../shared/i18n.js";
-import { computed, ref, shallowRef } from "vue";
+import { computed, shallowRef } from "vue";
 import { generateDevice } from "./device.js";
 
 export const me = shallowRef(null);
-export const contacts = ref([]);
-export const calls = ref([]);
-const byNumber = computed(() => new Map(contacts.value.map(item => [item.number, item])));
+export const calls = shallowRef([]);
+const people = shallowRef([]);
+const byNumber = computed(() => new Map(people.value.map(item => [item.number, item])));
+let compareNames;
+export const contacts = computed(() => {
+  if (people.value.length < 2) return people.value;
+  compareNames ||= new Intl.Collator(locale).compare;
+  return people.value.slice().sort((left, right) => compareNames(left.name, right.name));
+});
 
 export function nameOf(person) {
   const contact = byNumber.value.get(person?.number);
@@ -27,14 +33,21 @@ function run(names, work, mode = "readwrite") {
   });
 }
 
-async function refresh() {
-  const read = name => run([name], store => store.getAll(), "readonly");
-  const [people, history] = await Promise.all([read("contacts"), read("calls")]);
-  for (const person of people) {
-    if (person.fingerprint === person.number) person.fingerprint = "";
+async function refresh(names) {
+  let entries, history;
+  const device = await run(names, (_, tx) => {
+    if (names.includes("contacts")) entries = tx.objectStore("contacts").getAll();
+    if (names.includes("calls")) history = tx.objectStore("calls").getAll();
+    if (names.includes("identity")) return tx.objectStore("identity").get("me");
+  }, "readonly");
+  if (entries) {
+    for (const person of entries.result) {
+      if (person.fingerprint === person.number) person.fingerprint = "";
+    }
+    people.value = entries.result;
   }
-  contacts.value = people.sort((left, right) => left.name.localeCompare(right.name, locale));
-  calls.value = history.sort((left, right) => right.start - left.start || right.id - left.id);
+  if (history) calls.value = history.result.sort((left, right) => right.start - left.start || right.id - left.id);
+  return device;
 }
 
 export async function initBook() {
@@ -51,18 +64,21 @@ export async function initBook() {
     request.onerror = () => reject(request.error);
   });
   channel = new BroadcastChannel("mimiim");
-  channel.onmessage = event => event.data === "reset" ? location.reload() : refresh();
-  const read = () => run(["identity"], store => store.get("me"), "readonly");
-  let device = await read();
+  channel.onmessage = ({ data }) => {
+    if (data === "reset") return location.reload();
+    return refresh(data === "calls" || data === "contacts" ? [data] : ["contacts", "calls"]);
+  };
+  let device = await refresh(["identity", "contacts", "calls"]);
   if (!device) {
     const candidate = await generateDevice();
     await run(["identity"], store => {
       const query = store.get("me");
-      query.onsuccess = () => { if (!query.result) store.add(candidate, "me"); };
+      query.onsuccess = () => {
+        device = query.result || candidate;
+        if (!query.result) store.add(candidate, "me");
+      };
     });
-    device = await read();
   }
-  await refresh();
   me.value = device;
 }
 
@@ -74,8 +90,8 @@ async function change(name, work) {
       work(store, tx);
     };
   });
-  channel.postMessage("refresh");
-  await refresh();
+  channel.postMessage(name);
+  await refresh([name]);
 }
 
 export function saveContact({ number, fingerprint, name }, edit) {

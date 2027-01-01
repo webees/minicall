@@ -311,7 +311,7 @@ h1 { font-size: 29px; line-height: 36px; margin: 0; letter-spacing: -.04em; }
 input { width: 100%; font: inherit; font-size: 16px; color: inherit; background: #f1f3f5; border: 0; border-radius: 12px; padding: 12px; }
 input[type=search] { margin: 4px 0 12px; }
 .empty { margin: 30vh 0 0; text-align: center; color: #747b83; }
-.row { min-height: 76px; border-bottom: 1px solid #edf0f1; touch-action: pan-y pinch-zoom; }
+.row { min-height: 76px; content-visibility: auto; border-bottom: 1px solid #edf0f1; touch-action: pan-y pinch-zoom; }
 .row .avatar { width: 46px; height: 46px; }
 .home .summary { flex: 1; min-width: 0; padding: 0; background: transparent; text-align: left; justify-content: start; color: inherit; }
 .summary::after { content: ""; margin-left: auto; margin-right: 5px; width: 7px; height: 7px; flex: none; border: solid #8c939b; border-width: 2px 2px 0 0; transform: rotate(45deg); }

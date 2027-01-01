@@ -1,5 +1,6 @@
 <script setup>
-import { chinese, locale, t } from "../shared/i18n.js";
+import { chinese, locale } from "../shared/i18n.js";
+import { t } from "./i18n.js";
 import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import { receiveReports } from "./reportLink.js";
 

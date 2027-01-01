@@ -22,10 +22,10 @@ PYTHON = [sys.executable, "-B"]
 GATES = {
     "source": {"files": len(source.public_files()), "identicalPackages": 2, "unchanged": 1},
     "api": {"fmt": 1, "clippy": 1, "rust": 32},
-    "client": {"node": 10, "python": 15},
+    "client": {"node": 10, "python": 16},
     "configuration": {"compose": 3, "health": 1, "https": 1},
     "distribution": {"webScripts": 1, "imageScripts": 1, "licenses": 4},
-    "interface": {"preview": 9, "phone": 18},
+    "interface": {"preview": quality.MINIMUM["ui"]["phone"], "phone": quality.MINIMUM["full"]["phone"]},
     "sessions": {"session": 12, "repeatedSessions": 36},
     "calls": {"call": 17, "cleanStart": 1, "chromiumRooms": 1, "roomsReleased": 2},
     "audio": {"audio": 14, "inbox": 3},
@@ -137,7 +137,7 @@ def release(root, project, measures):
         run(["docker", "image", "rm", image], root)
     for key, folder in (("webScripts", root / "web/dist"), ("imageScripts", exported)):
         source.check_styles((folder / "app.html").read_bytes(), (root / "web/common.caddy").read_bytes())
-        measures[key] = quality.check_assets(folder)
+        measures[key] = quality.check_assets(folder, compressed=folder == exported)
 
 
 def browser(suite, command, root, env=None):

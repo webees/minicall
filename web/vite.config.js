@@ -13,6 +13,7 @@ function routePages(server) {
 }
 
 export default defineConfig({
+  define: { __VUE_OPTIONS_API__: false },
   plugins: [vue(), {
     name: "minicall-pages",
     generateBundle() {
@@ -28,6 +29,7 @@ export default defineConfig({
     }
   }],
   build: {
+    modulePreload: { polyfill: false },
     rollupOptions: {
       input: "app.html"
     }

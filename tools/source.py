@@ -29,6 +29,7 @@ web/src/call/session.js web/src/call/signaling.js
 web/src/diagnostics/Diagnostics.vue web/src/diagnostics/ReportInbox.vue
 web/src/diagnostics/audioProbe.js web/src/diagnostics/callStats.js
 web/src/diagnostics/environment.js web/src/diagnostics/index.js web/src/diagnostics/reportLink.js
+web/src/diagnostics/i18n.js web/src/diagnostics/track.js
 web/src/phone/CallPresence.vue web/src/phone/PhoneHome.vue web/src/phone/book.js
 web/src/phone/device.js web/src/phone/line.js
 web/src/rtc/e2ee-worker.js web/src/rtc/e2ee.js web/src/rtc/microphone.js web/src/rtc/playback.js
