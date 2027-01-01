@@ -17,7 +17,7 @@ RUN node -e '\
         fs.writeFileSync(file + ".gz", zlib.gzipSync(data, { level: 9 })); \
     }'
 
-FROM caddy:2-alpine@sha256:1a81ac3d1a49b2b385a5bfafb8bd39fb40fa1d717461d825ee0d65df91a6e97b
+FROM caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ARG CADDYFILE=Caddyfile
 RUN addgroup -S -g 10001 caddy \
     && adduser -S -D -H -u 10001 -G caddy caddy \
