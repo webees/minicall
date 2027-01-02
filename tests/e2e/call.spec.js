@@ -471,7 +471,7 @@ test("a stale microphone permission result is stopped after the call ends", asyn
       const stream = await getUserMedia(constraints);
       window.__delayedMicStream = stream;
       window.__micRequested = true;
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await new Promise(resolve => { window.releaseMic = resolve; });
       return stream;
     };
   });
@@ -484,8 +484,11 @@ test("a stale microphone permission result is stopped after the call ends", asyn
   await expect(guest.locator(".toast.connecting")).toBeVisible();
   await expect.poll(() => host.evaluate(() => window.__mimiimDebug.getState().pc)).not.toBeNull();
   expect(await guest.evaluate(() => window.__mimiimDebug.getState().secure)).toBe(false);
-  await host.getByRole("button", { name: "结束" }).click();
+  expect(await host.locator(".presence .online").innerText()).toBe("1/2");
+  await host.getByRole("button", { name: "取消" }).click();
   await expect(guest.getByRole("button", { name: "邀请通话" })).toBeVisible();
+  await expect(guest.locator(".toast")).toHaveText("对方已结束邀请，请让对方重新邀请");
+  await guest.evaluate(() => window.releaseMic());
   await expect
     .poll(() => guest.evaluate(() =>
       window.__delayedMicStream.getAudioTracks().map(track => track.readyState)
@@ -494,6 +497,65 @@ test("a stale microphone permission result is stopped after the call ends", asyn
 
   await hostContext.close();
   await guestContext.close();
+});
+
+test("an invitation survives a lost socket during microphone permission", async ({ browser }) => {
+  const host = await browser.newPage({ permissions: ["microphone"] });
+  const guest = await browser.newPage({ permissions: ["microphone"] });
+  try {
+    const { room, secret } = await createHost(host, "?debug=1");
+    await guest.addInitScript(() => {
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.captures = 0;
+      navigator.mediaDevices.getUserMedia = async options => {
+        window.captures++;
+        await new Promise(resolve => { window.allowMic = resolve; });
+        return capture(options);
+      };
+    });
+    let drop;
+    await guest.routeWebSocket("**/ws", socket => {
+      const server = socket.connectToServer();
+      drop = () => Promise.all([socket.close({ code: 1012 }), server.close()]);
+    });
+    await guest.goto(await inviteLink(room, secret));
+    await guest.waitForFunction(() => !!window.allowMic, null, { timeout: 5000 });
+    await drop();
+    await expect(host.locator(".toast")).toHaveText("对方未接通，仍可使用原链接", { timeout: 5000 });
+    await expect(guest.locator(".presence")).toBeVisible({ timeout: 1500 });
+    await guest.evaluate(() => window.allowMic());
+    await Promise.all([waitForEncryptedMedia(host), waitForEncryptedMedia(guest)]);
+    expect(await guest.evaluate(() => window.captures)).toBe(1);
+    await expect(guest.locator(".presence .online")).toHaveText("2/2");
+  } finally {
+    await Promise.all([host.close(), guest.close()]);
+  }
+});
+
+test("when a guest refuses the microphone the host can still use the same invite", async ({ browser }) => {
+  const host = await browser.newPage({ permissions: ["microphone"] });
+  const guest = await browser.newPage();
+  try {
+    const { room, secret } = await createHost(host, "?debug=1");
+    const link = await inviteLink(room, secret);
+    await guest.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("", "NotAllowedError"); };
+    });
+    await guest.goto(link);
+    await expect(guest.locator(".toast")).toContainText("麦克风");
+    await expect(host.locator(".toast")).toHaveText("对方未接通，仍可使用原链接");
+    await expect(host.locator(".presence .online")).toHaveText("1/2");
+    await expect(host.getByRole("button", { name: "复制链接" })).toBeEnabled();
+    const retry = await browser.newPage({ permissions: ["microphone"] });
+    try {
+      await retry.goto(link);
+      await Promise.all([waitForEncryptedMedia(host), waitForEncryptedMedia(retry)]);
+    } finally {
+      await retry.close();
+    }
+  } finally {
+    await Promise.all([host.close(), guest.close()]);
+  }
 });
 
 test("a stale link returns to create without entering", async ({ browser }) => {
@@ -507,6 +569,7 @@ test("a stale link returns to create without entering", async ({ browser }) => {
 
   await guest.goto(link);
   await expect(guest.getByRole("button", { name: "邀请通话" })).toBeVisible();
+  await expect(guest.locator(".toast")).toHaveText("邀请已失效，请让对方重新邀请");
   await expect(guest.getByText("房间已解散")).toHaveCount(0);
   expect(await guest.evaluate(() => location.hash)).toBe("");
   await guestContext.close();

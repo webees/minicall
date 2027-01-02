@@ -89,7 +89,8 @@ test("an invite can wait indefinitely but negotiation has a deadline", async ({ 
   await page.clock.fastForward(3600000);
   await expect(button(page, "复制链接")).toBeEnabled();
   notify({ type: "guest_joined" });
-  await expect(page.getByText("2/2", { exact: true })).toBeVisible({ timeout: 2500 });
+  await expect(page.locator(".toast")).toHaveText("正在协商端到端密钥", { timeout: 2500 });
+  await expect(page.locator(".presence .online")).toHaveText("1/2");
   await page.clock.fastForward(45100);
   await expect(page.locator(".dial")).toBeVisible({ timeout: 2500 });
 });
@@ -119,6 +120,60 @@ for (const action of ["cancel", "timeout", "peer hangup"]) {
     await page.evaluate(() => window.allowMic());
     await expect.poll(() => page.evaluate(() => window.lateTrack.readyState)).toBe("ended");
     await expect(button(page, "接听")).toBeVisible();
+  });
+}
+
+test("a link can resume negotiation once without requesting the microphone twice", async ({ page }) => {
+  const { packInvite } = await import("../../web/src/rtc/e2ee.js");
+  await page.addInitScript(() => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.captures = 0;
+    navigator.mediaDevices.getUserMedia = async options => {
+      window.captures++;
+      return capture(options);
+    };
+  });
+  let joins = 0, closeFirst, second;
+  await page.routeWebSocket("**/ws", socket => socket.onMessage(payload => {
+    const { type, room } = JSON.parse(payload);
+    if (type !== "join") return;
+    joins++;
+    if (joins === 1) closeFirst = () => socket.close({ code: 1012 });
+    else second = socket;
+    socket.send(JSON.stringify({ type: "joined", room }));
+  }));
+  await page.goto("/#" + packInvite("00000001", "A".repeat(26)));
+  await expect(page.locator(".toast")).toHaveText("正在协商端到端密钥");
+  await closeFirst();
+  await expect.poll(() => joins).toBe(2);
+  await expect(page.locator(".toast")).toHaveText("正在协商端到端密钥");
+  expect(await page.evaluate(() => window.captures)).toBe(1);
+  second.send(JSON.stringify({ type: "dissolved" }));
+  await expect(page.locator(".dial")).toBeVisible();
+  await expect(page.locator(".toast")).toHaveText("对方已结束邀请，请让对方重新邀请");
+});
+
+for (const cancel of [false, true]) {
+  test(cancel ? "cancelling an invite stops pending reconnection" : "an invite retries a dropped socket only once", async ({ page }) => {
+    await page.clock.install();
+    const { packInvite } = await import("../../web/src/rtc/e2ee.js");
+    let joins = 0;
+    await page.routeWebSocket("**/ws", socket => socket.onMessage(payload => {
+      const { type } = JSON.parse(payload);
+      if (type === "hello") socket.send(JSON.stringify({ type: "online" }));
+      if (type === "join") {
+        joins++;
+        socket.close({ code: 1012, reason: "restart" });
+      }
+    }));
+    await page.goto("/#" + packInvite("00000001", "A".repeat(26)));
+    await expect(page.locator(".toast")).toHaveText("网络不稳定，正在重连", { timeout: 3000 });
+    if (cancel) await button(page, "取消").click();
+    await page.clock.fastForward(2000);
+    await expect(page.locator(".dial")).toBeVisible({ timeout: 3000 });
+    await page.clock.fastForward(5000);
+    expect(joins).toBe(cancel ? 1 : 2);
+    expect(await page.evaluate(() => location.hash)).toBe("");
   });
 }
 

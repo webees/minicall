@@ -27,7 +27,7 @@ export function timeline() {
   return { started, marks, mark, worker };
 }
 
-export function traceCall(trace, connection, audio, onMissingAudio, checkPlayback) {
+export function traceCall(trace, connection, audio, checkPlayback) {
   const samples = [], events = [];
   const { started } = trace, controller = new AbortController();
   trace.mark("pcCreated");
@@ -48,7 +48,7 @@ export function traceCall(trace, connection, audio, onMissingAudio, checkPlaybac
   for (const name of ["playing", "pause", "waiting", "stalled", "error"]) {
     audio?.addEventListener(name, () => record(name), { signal });
   }
-  let pending = false, previousPackets = 0, missingAudio = 0;
+  let pending = false, previousPackets = 0;
   async function sample() {
     if (pending || signal.aborted) return;
     pending = true;
@@ -64,10 +64,6 @@ export function traceCall(trace, connection, audio, onMissingAudio, checkPlaybac
       const receiving = received > previousPackets;
       previousPackets = received || 0;
       if (trace.marks.firstDecrypted != null) checkPlayback(receiving);
-      else if (trace.marks.authenticated != null) {
-        missingAudio = receiving ? missingAudio + 1 : 0;
-        if (missingAudio >= 3 && received >= 50) onMissingAudio();
-      }
     } catch {} finally { pending = false; }
   }
   const timer = setInterval(sample, 2000);

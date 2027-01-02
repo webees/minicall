@@ -340,6 +340,65 @@ test("receiver is installed before negotiation and playback waits for decryption
   await host.close();
 });
 
+test("an invitation keeps the microphone disabled until both audio workers are ready", async ({ browser }) => {
+  const { host, guest } = await pair(browser, () => {
+    const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async options => {
+      const stream = await capture(options);
+      window.inputTrack = stream.getAudioTracks()[0];
+      return stream;
+    };
+    window.Worker = class extends Worker {
+      postMessage(message, ...rest) {
+        if (message.type !== "key" || message.mode !== "encrypt") return super.postMessage(message, ...rest);
+        window.startSender = () => super.postMessage(message, ...rest);
+      }
+    };
+  }, false);
+  try {
+    await guest.waitForFunction(() => !!window.startSender, null, { timeout: 8000 });
+    await guest.waitForFunction(() => window.__mimiimDebug.getState().secure, null, { timeout: 8000 });
+    expect(await guest.evaluate(() => window.inputTrack.enabled)).toBe(false);
+    expect(await guest.locator(".presence .online").innerText()).toBe("1/2");
+    await guest.evaluate(() => window.startSender());
+    for (const page of [host, guest]) {
+      await expect(page.locator(".toast")).toHaveText("端到端加密已建立", { timeout: 8000 });
+    }
+    expect(await guest.evaluate(() => window.inputTrack.enabled)).toBe(true);
+  } finally {
+    await Promise.all([host.close(), guest.close()]);
+  }
+});
+
+test("a late first decrypted frame notification keeps the same invitation alive", async ({ browser }) => {
+  const { host, guest } = await pair(browser, () => {
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", event => {
+          if (event.data.type !== "audio_ready") return;
+          event.stopImmediatePropagation();
+          window.heldAt = performance.now();
+          setTimeout(() => {
+            window.delayMs = performance.now() - window.heldAt;
+            this.onmessage?.(event);
+          }, 6200);
+        });
+      }
+    };
+  }, false);
+  try {
+    await guest.waitForFunction(() => window.heldAt > 0, null, { timeout: 8000 });
+    await expect(guest.locator("audio")).toHaveJSProperty("srcObject", null);
+    await expect(guest.locator(".toast")).toHaveText("端到端加密已建立", { timeout: 10000 });
+    expect(await guest.evaluate(() => window.delayMs)).toBeGreaterThanOrEqual(6000);
+    await expect(guest.locator("audio")).toHaveJSProperty("paused", false);
+    await expect(host.locator(".toast")).toHaveText("端到端加密已建立", { timeout: 2000 });
+  } finally {
+    await Promise.all([guest.close(), host.close()]);
+  }
+});
+
 test("receiving packets without decryption stays silent and stops the call", async ({ browser }) => {
   const { host, guest } = await pair(browser, () => {
     window.mediaPlayed = false;
@@ -353,7 +412,7 @@ test("receiving packets without decryption stays silent and stops the call", asy
       }
     };
   }, false);
-  await expect(guest.locator(".toast")).toContainText("音频解密未启动", { timeout: 10000 });
+  await expect(guest.locator(".toast")).toContainText("音频连接超时", { timeout: 33000 });
   expect(await guest.evaluate(() => window.mediaPlayed)).toBe(false);
   await expect(guest.locator("audio")).toHaveJSProperty("srcObject", null);
   await expect(guest.locator(".dial")).toBeVisible();

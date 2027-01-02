@@ -44,7 +44,9 @@ Reuse the call components on the diagnostic page. Keep measurements and the live
 
 ## ADR-011 Install transforms before negotiation
 
-Immediately after addTrack, attach both transforms to the same transceiver. A remote track alone cannot start playback. Require authentication, connectivity and the first decrypted frame.
+Immediately after addTrack, attach both transforms to the same transceiver. Keep the microphone disabled until authentication succeeds and both local audio workers report ready. Start playback and show `2/2` only after the connection delivers a verified first audio frame. Packet counts measure transport activity and cannot establish decryption failure.
+
+In normal calls, authentication starts a separate 25-second audio deadline. A worker error still ends the call immediately. On timeout, the report distinguishes worker startup, a missing first frame and an incomplete media connection.
 
 ## ADR-012 Recover output automatically
 
@@ -57,3 +59,7 @@ Give each call its own signaling queue. Cancellation, guest departure and hangup
 ## ADR-014 Preserve existing calls at a shared address
 
 Allow one hosted room per address. A new invitation may replace a waiting anonymous room with no guest. While a call rings, negotiates or carries audio, reject new rooms without charging creation quota. Other devices behind the same address must wait for that call to end.
+
+## ADR-015 Retry an interrupted invitation once
+
+If a guest loses signaling before connecting, wait for any pending microphone request to finish and retry the same invitation once after 900 ms. Keep the microphone disabled and start fresh negotiation. Cancellation stops the retry. An explicit end, invalid invitation, denied permission or ended call never retries. A guest who cannot join may reuse the invitation while the host is still waiting.

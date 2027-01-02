@@ -84,6 +84,7 @@ let peerNonce = null;
 let keys = null;
 let sendWorker = null;
 let recvWorker = null;
+const readyWorkers = new Set();
 let pendingIce = [];
 let pendingDescription = null;
 let authTag = null;
@@ -311,7 +312,7 @@ function setHash(token = "") {
   }
 }
 
-function openSocket(request) {
+function openSocket(request, canRetry = request.type === "join" && !props.testing) {
   invitation = openInvitation(request, message => {
     const session = current;
     if (message.type === "guest_left" || message.type === "dissolved") {
@@ -319,7 +320,17 @@ function openSocket(request) {
       return;
     }
     session.enqueue(() => handleServer(message, session), error => fail(error?.message || "连接处理失败"));
-  }, fail);
+  }, (message, cause, code) => {
+    const interrupted = cause === "signal-error" || [1006, 1012, 1013].includes(code);
+    if (!canRetry || !interrupted || connectedAt) return fail(message, cause, code);
+    closeSocket();
+    current.enqueue(() => {
+      resetCallState(true, cause, code);
+      phase.value = "joining";
+      status.value = "网络不稳定，正在重连";
+      current.after(900, () => openSocket(request, false));
+    }, () => fail(message, cause, code));
+  });
 }
 
 function closeSocket() {
@@ -395,7 +406,7 @@ async function handleServer(message, session) {
       if (!peer.value) entry = { number: "", fingerprint: "", outgoing: isHost.value, start: Date.now() };
       iceServers = message.ice_servers || [];
       clearNotice();
-      online.value = 2;
+      online.value = 1;
       phase.value = "connecting";
       if (!props.testing) session.after(45000, () => fail("连接超时，请重试", "setup-timeout"));
       else if (isHost.value) session.after(35000, () => fail("测试通话连接超时"));
@@ -409,12 +420,12 @@ async function handleServer(message, session) {
     }
     case "guest_left":
       if (props.testing) return leaveOrEnd();
+      showNotice(connectedAt ? "对方已离开" : "对方未接通，仍可使用原链接");
       finish("对方离开");
       online.value = 1;
       resetCallState(true, "peer-left");
       phase.value = "waiting";
       status.value = "等待对方加入";
-      showNotice("对方已离开");
       break;
     case "signal":
       await handleSignal(message.data, session);
@@ -427,6 +438,9 @@ async function handleServer(message, session) {
       peerMuted.value = message.muted === true;
       break;
     case "dissolved":
+      if (!isHost.value && !connectedAt) {
+        return fail(phase.value === "joining" ? "邀请已失效，请让对方重新邀请" : "对方已结束邀请，请让对方重新邀请", "room-closed");
+      }
       startOver(undefined, "room-closed");
       break;
     case "room_full":
@@ -558,11 +572,9 @@ function setupPeerConnection() {
     iceTransportPolicy: forceRelay ? "relay" : "all"
   });
   const session = current;
-  callTrace = traceCall(handshake, pc, remoteAudioEl.value, () => {
-    if (session === current && secure.value && !audioReady) {
-      fail(wechat ? t("音频解密未启动，") + browserHint : "未能解密音频，请更换浏览器重试");
-    }
-  }, receiving => playback.checkProgress(receiving && !peerMuted.value && pc?.connectionState === "connected"));
+  callTrace = traceCall(handshake, pc, remoteAudioEl.value, receiving => {
+    playback.checkProgress(receiving && !peerMuted.value && pc?.connectionState === "connected");
+  });
   pc.onicecandidate = (event) => {
     if (sessionAlive(session) && event.candidate?.candidate) {
       sendSignal({ kind: "ice", candidate: event.candidate.toJSON() });
@@ -606,6 +618,13 @@ function startWorker(key, mode, direction) {
     if (session !== current) return;
     callTrace?.worker(mode, data);
     if (data.type === "failed") return fail("加密音频处理失败", mode + "-failed");
+    if (data.type === "workerReady") {
+      readyWorkers.add(mode);
+      if (secure.value && readyWorkers.size === 2) {
+        syncMicrophone();
+        updateConnection();
+      }
+    }
     if (mode === "decrypt" && data.type === "audio_ready") {
       callTrace?.mark("firstDecrypted");
       audioReady = true;
@@ -701,11 +720,12 @@ function updateConnection() {
   }
   if (pc.connectionState === "connected") {
     clearReconnectTimers();
-    if (!audioReady || !remoteStream) {
+    if (readyWorkers.size !== 2 || !audioReady || !remoteStream) {
       status.value = "正在连接音频";
       return;
     }
     callTrace.mark("live");
+    online.value = 2;
     if (!connectedAt) {
       current.clearDeadlines();
       connectedAt = Date.now();
@@ -926,12 +946,17 @@ async function maybeVerifyAuth(session) {
   secure.value = true;
   callTrace?.mark("authenticated");
   status.value = "正在连接音频";
-  session.after(25000, () => fail(wechat ? t("未收到加密音频，") + browserHint : "音频连接超时"));
+  if (!props.testing) session.clearDeadlines();
+  session.after(25000, () => {
+    const cause = readyWorkers.size !== 2 ? "worker-timeout" : !audioReady ? "first-frame-timeout" : "audio-timeout";
+    fail(wechat ? t("音频连接超时，") + browserHint : "音频连接超时，请重试", cause);
+  });
   updateConnection();
   syncMicrophone();
 }
 
 function syncMicrophone() {
+  if (readyWorkers.size !== 2) return;
   localTrack.enabled = !muted.value;
   send({ type: "mute", muted: muted.value });
 }
@@ -1009,6 +1034,7 @@ function resetCallState(keepAudio, cause, closeCode) {
   }
   for (const worker of [sendWorker, recvWorker]) worker?.terminate();
   sendWorker = recvWorker = null;
+  readyWorkers.clear();
   if (localTrack) localTrack.enabled = false;
   if (!keepAudio) {
     mediaLock?.();
